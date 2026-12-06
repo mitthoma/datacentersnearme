@@ -6,34 +6,36 @@ import type { View } from '@/lib/saved';
 interface Props {
   file: MeasuresFile;
   view: View;
+  /** The years a change can be counted from, for the measure in view. */
+  starts: number[];
   fromYear: number;
-  /** Shown above the map, where shading can be switched. Left out above the chart. */
+  /** Leave the measure buttons out where every measure is already on screen. */
+  withMeasures?: boolean;
+  /** Shown above the map, where shading can be switched. */
   withShade?: boolean;
   onView: (patch: Partial<View>) => void;
 }
 
-/** One set of choices drives the map shading, the chart and the table. It appears above the map and again above the chart. */
-export default function Controls({ file, view, fromYear, withShade, onView }: Props) {
-  const latest = file.years[file.years.length - 1];
-  // Each figure is a five-year average, so two years less than five apart share survey answers. Only clean pairs are offered.
-  const starts = file.years.filter((y) => latest - y >= 5);
-
+/** One set of choices drives the map shading, the group comparison, the chart and the table. */
+export default function Controls({ file, view, starts, fromYear, withMeasures = true, withShade, onView }: Props) {
   return (
     <div className="controls">
-      <div className="chips" role="group" aria-label="Measure">
-        {file.measures.map((m) => (
-          <button key={m.id} type="button" className="chip" aria-pressed={view.measure === m.id} onClick={() => onView({ measure: m.id })}>
-            {m.label}
-          </button>
-        ))}
-      </div>
+      {withMeasures ? (
+        <div className="chips" role="group" aria-label="Measure">
+          {file.measures.map((m) => (
+            <button key={m.id} type="button" className="chip" aria-pressed={view.measure === m.id} onClick={() => onView({ measure: m.id })}>
+              {m.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="controls-row">
         <div className="chips" role="group" aria-label="What to show">
           <button type="button" className="chip" aria-pressed={view.mode === 'change'} onClick={() => onView({ mode: 'change' })}>
             Change since
           </button>
           <button type="button" className="chip" aria-pressed={view.mode === 'actual'} onClick={() => onView({ mode: 'actual' })}>
-            {latest} figure
+            Latest figure
           </button>
         </div>
         <label className="controls-from">
