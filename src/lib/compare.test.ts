@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { change, format, formatAxis, formatChange, groupOf, peersFor, quintiles, relative, shortName, type MeasuresFile } from './compare.ts';
+import { bandOf, change, format, formatAxis, formatChange, formatGap, groupOf, mergeFiles, peersFor, periodFor, quintiles, relative, shortName, splitCounties, summarize, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';
 
@@ -45,12 +45,13 @@ test('quintiles, groups and formatting', () => {
 });
 
 test('a saved view survives the trip through a link, and a hand-edited link cannot smuggle anything in', () => {
-  const view = { home: '47037', vs: ['47149', null, '47093', null], measure: 'rent', from: 2014, mode: 'actual' as const, heat: false };
-  assert.equal(toQuery(view), 'county=47037&vs=47149%2C47093&measure=rent&from=2014&show=actual&shade=off');
+  const view = { home: '47037', vs: ['47149', null, '47093', null], measure: 'electricity', from: 2014, mode: 'actual' as const, heat: false, group: { scope: '47', size: 2 as const, min: 5 } };
+  assert.equal(toQuery(view), 'county=47037&vs=47149%2C47093&measure=electricity&from=2014&show=actual&shade=off&in=47&size=2&min=5');
   assert.deepEqual(fromQuery(toQuery(view)), { ...view, vs: ['47149', '47093', null, null] });
   assert.equal(toQuery(DEFAULT_VIEW), '');
   assert.deepEqual(fromQuery(''), DEFAULT_VIEW);
-  const odd = fromQuery('county=<script>&vs=47037,47037,abc,1,47001,47002,47003,47004,47005&measure=__proto__&from=9e9&show=x');
+  assert.equal(fromQuery('size=all').group.size, 'all');
+  const odd = fromQuery('county=<script>&vs=47037,47037,abc,1,47001,47002,47003,47004,47005&measure=__proto__&from=9e9&show=x&in=TN&size=9&min=3');
   assert.deepEqual(odd, { ...DEFAULT_VIEW, vs: ['47037', '47001', '47002', '47003'] });
   assert.deepEqual(fromQuery('county=47037&vs=47037,47001').vs, ['47001', null, null, null], 'a county is not compared with itself');
 });
@@ -66,4 +67,62 @@ test('countyAt: finds the square a point is in, respects holes, and returns null
   assert.equal(countyAt(shapes, 5, 15)?.name, 'East');
   assert.equal(countyAt(shapes, 0.5, 30.5)?.fips, '47037');
   assert.equal(countyAt(shapes, 50, 50), null);
+});
+
+const base = {
+  source: 's', sourceUrl: 'u', fetchedAt: 't', years: [2010, 2011, 2012],
+  measures: [{ id: 'population', label: 'Population', unit: 'people', table: 'B01003' }],
+  places: {
+    US: { n: 'United States', v: { population: [300, 310, 320] } },
+    '47': { n: 'Tennessee', v: { population: [60, 62, 64] } },
+    '47001': { n: 'A County, Tennessee', v: { population: [10, 11, 12] } },
+    '47003': { n: 'B County, Tennessee', v: { population: [100, 110, 60_000] } },
+    '48001': { n: 'C County, Texas', v: { population: [10, 11, 300_000] } },
+    '48003': { n: 'D County, Texas', v: { population: [10, 11, null] } },
+  },
+} as unknown as MeasuresFile;
+
+test('mergeFiles: years line up across sources, missing years are gaps, unnamed places are dropped', () => {
+  const extra = { years: [2011, 2012, 2013], measures: [{ id: 'electricity', label: 'Price', unit: 'cents' as const }], places: { US: { v: { electricity: [12, 13, 14] } }, '47001': { v: { electricity: [9, null, 11] } }, '99999': { v: { electricity: [1, 2, 3] } } } };
+  const merged = mergeFiles(base, [extra]);
+  assert.deepEqual(merged.years, [2010, 2011, 2012, 2013]);
+  assert.deepEqual(merged.places.US.v.population, [300, 310, 320, null]);
+  assert.deepEqual(merged.places.US.v.electricity, [null, 12, 13, 14]);
+  assert.deepEqual(merged.places['47001'].v.electricity, [null, 9, null, 11]);
+  assert.deepEqual(merged.places['47003'].v.electricity, [null, null, null, null]);
+  assert.equal(merged.places['99999'], undefined);
+  assert.deepEqual(merged.measures.map((m) => [m.id, m.averaged]), [['population', 5], ['electricity', undefined]]);
+});
+
+test('periodFor: each measure ends in its own latest year, and averaged measures keep their distance', () => {
+  const years = Array.from({ length: 16 }, (_, i) => 2010 + i);
+  const file = { years, measures: [], places: { US: { n: 'US', v: { census: years.map((y) => (y <= 2024 ? 1 : null)), power: years.map((y) => (y >= 2012 ? 1 : null)) } } } } as unknown as MeasuresFile;
+  const census = { id: 'census', label: '', unit: 'dollars' as const, averaged: 5 };
+  const power = { id: 'power', label: '', unit: 'cents' as const };
+  assert.deepEqual([years[periodFor(file, census, null).from], years[periodFor(file, census, null).to]], [2014, 2024]);
+  assert.deepEqual([years[periodFor(file, power, null).from], years[periodFor(file, power, null).to]], [2015, 2025]);
+  assert.equal(years[periodFor(file, census, 2023).from], 2019, 'closer than five years is pulled back to five');
+  assert.equal(years[periodFor(file, power, 2010).from], 2012, 'earlier than the data is pushed to the first year');
+  assert.deepEqual(periodFor(file, census, null).starts, [2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019]);
+});
+
+test('splitCounties: by place and size, and a county with too few data centers is in neither group', () => {
+  const mapped = { '47001': 3, '48001': 9 };
+  assert.deepEqual(splitCounties(base, mapped, { scope: 'US', band: null, min: 1 }), { withCenters: ['47001', '48001'], without: ['47003', '48003'], between: 0 }, 'a county whose latest year is missing is sized by its last published year');
+  assert.deepEqual(splitCounties(base, mapped, { scope: 'US', band: null, min: 5 }), { withCenters: ['48001'], without: ['47003', '48003'], between: 1 });
+  assert.deepEqual(splitCounties(base, mapped, { scope: '47', band: 0, min: 1 }), { withCenters: ['47001'], without: [], between: 0 });
+  assert.deepEqual(splitCounties(base, mapped, { scope: 'US', band: 2, min: 1 }), { withCenters: ['48001'], without: [], between: 0 });
+  assert.deepEqual([10, 49_999, 50_000, 999_999, 5_000_000].map(bandOf), [0, 0, 1, 2, 3]);
+});
+
+test('summarize and formatGap', () => {
+  assert.deepEqual(summarize([5, null, 1, 3, 2, 4]), { n: 5, p10: 1.4, q1: 2, median: 3, q3: 4, p90: 4.6 });
+  assert.equal(summarize([null]), null);
+  assert.equal(formatGap(12.5, 10, 'dollars', 'change'), '+2.5 pts');
+  assert.equal(formatGap(70_000, 82_400, 'dollars', 'actual'), '−$12,400');
+  assert.equal(formatGap(13.2, 14, 'cents', 'actual'), '−0.8¢');
+  assert.equal(formatGap(9, 12.5, 'percent', 'actual'), '−3.5 pts');
+  assert.equal(formatGap(null, 1, 'people', 'actual'), 'no data');
+  assert.equal(format(14.04, 'cents'), '14.0¢');
+  assert.equal(formatAxis(15, 'cents'), '15¢');
 });

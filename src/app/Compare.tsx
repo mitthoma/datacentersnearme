@@ -4,14 +4,13 @@ import { useEffect, useMemo, useState } from 'react';
 import Controls from './Controls';
 import LineChart, { type Line } from './LineChart';
 import { HOME_COLOR, NATION_DASH, REFERENCE_COLOR, SERIES_COLORS, STATE_DASH } from '@/lib/colors';
-import { change, format, formatChange, peersFor, relative, shortName, type MeasuresFile } from '@/lib/compare';
+import { change, format, formatChange, periodFor, peersFor, relative, shortName, type MeasuresFile } from '@/lib/compare';
 import { fromQuery, readSaved, toQuery, writeSaved, type Saved, type View } from '@/lib/saved';
 
 interface Props {
   file: MeasuresFile;
   mapped: Record<string, number>;
   view: View;
-  fromIdx: number;
   /** Counties the search circle touches, offered as quick additions. */
   nearby: string[];
   radius: number;
@@ -62,17 +61,19 @@ function CountyPicker({ file, exclude, label, onPick }: { file: MeasuresFile; ex
   );
 }
 
-export default function Compare({ file, mapped, view, fromIdx, nearby, radius, onView, onReplace }: Props) {
+export default function Compare({ file, mapped, view, nearby, radius, onView, onReplace }: Props) {
   const [saved, setSaved] = useState<Saved[]>([]);
   const [note, setNote] = useState('');
   useEffect(() => setSaved(readSaved()), []);
   useEffect(() => setNote(''), [view]);
 
   const { years, measures, places } = file;
-  const toIdx = years.length - 1;
+  const measure = measures.find((m) => m.id === view.measure) ?? measures[0];
+  // Sources end in different years, so the measure in view decides the period on the chart.
+  const period = periodFor(file, measure, view.from);
+  const { from: fromIdx, to: toIdx } = period;
   const latest = years[toIdx];
   const fromYear = years[fromIdx];
-  const measure = measures.find((m) => m.id === view.measure) ?? measures[0];
   const home = view.home;
   const homePlace = home ? places[home] : undefined;
 
@@ -144,7 +145,7 @@ export default function Compare({ file, mapped, view, fromIdx, nearby, radius, o
   const title =
     view.mode === 'change'
       ? `${measure.label}: change since ${fromYear}, in ${measure.unit === 'percent' ? 'percentage points' : 'percent'}`
-      : `${measure.label}, ${years[0]} to ${latest}`;
+      : `${measure.label}, ${years[period.first]} to ${latest}`;
 
   function save() {
     const others = view.vs.flatMap((k) => (k && places[k] ? [shortName(places[k].n, homePlace!.n)] : []));
@@ -214,16 +215,26 @@ export default function Compare({ file, mapped, view, fromIdx, nearby, radius, o
         )}
       </div>
 
-      <Controls file={file} view={view} fromYear={fromYear} onView={onView} />
+      <Controls file={file} view={view} starts={period.starts} fromYear={fromYear} onView={onView} />
 
       <h3 className="chart-title">{title}</h3>
-      <LineChart years={years} lines={lines} unit={measure.unit} mode={view.mode} start={view.mode === 'change' ? fromIdx : 0} label={`Line chart. ${title}, for ${lines.map((l) => l.name).join(', ')}`} />
+      <LineChart years={years} lines={lines} unit={measure.unit} mode={view.mode} start={view.mode === 'change' ? fromIdx : period.first} end={toIdx} label={`Line chart. ${title}, for ${lines.map((l) => l.name).join(', ')}`} />
       <p className="fine">
         {hideTotals ? 'The state and the country are left off this chart because their size would flatten every county. They are in the table. ' : ''}
         {stopsEarly ? (stateKey === '09' ? 'Connecticut replaced its counties with planning regions in 2022, so its county figures stop in 2021. ' : 'A line that stops early means the Census Bureau did not publish that year for that place. ') : ''}
-        {measure.unit === 'dollars' ? 'Dollars are not adjusted for inflation, so read each county against the state and the country. ' : ''}
-        Source: U.S. Census Bureau, American Community Survey five-year estimates,{' '}
-        <a href={`https://api.census.gov/data/${latest}/acs/acs5/groups/${measure.table}.html`}>table {measure.table}</a>.
+        {measure.unit === 'dollars' || measure.unit === 'cents' ? 'Not adjusted for inflation, so read each county against the state and the country. ' : ''}
+        {measure.note ? `${measure.note} ` : ''}
+        Source:{' '}
+        {measure.table ? (
+          <>
+            U.S. Census Bureau, American Community Survey five-year estimates,{' '}
+            <a href={`https://api.census.gov/data/${latest}/acs/acs5/groups/${measure.table}.html`}>table {measure.table}</a>.
+          </>
+        ) : (
+          <>
+            <a href={measure.url}>{measure.credit}</a>.
+          </>
+        )}
       </p>
 
       <h3 className="table-title">Side by side</h3>
@@ -231,7 +242,7 @@ export default function Compare({ file, mapped, view, fromIdx, nearby, radius, o
         <table className="side">
           <thead>
             <tr>
-              <th scope="col">{latest} figure, and change since {fromYear}</th>
+              <th scope="col">Latest figure, and the change over the years shown</th>
               {columns.map((c) => (
                 <th key={c.key} scope="col">
                   <svg width="22" height="8" aria-hidden="true">
@@ -243,22 +254,26 @@ export default function Compare({ file, mapped, view, fromIdx, nearby, radius, o
             </tr>
           </thead>
           <tbody>
-            {measures.map((m) => (
-              <tr key={m.id} className={m.id === measure.id ? 'is-on' : undefined}>
-                <th scope="row">
-                  <button type="button" aria-pressed={m.id === measure.id} onClick={() => onView({ measure: m.id })}>{m.label}</button>
-                </th>
-                {columns.map((c) => {
-                  const values = places[c.key].v[m.id];
-                  return (
-                    <td key={c.key}>
-                      <span className="side-value">{format(values?.[toIdx], m.unit)}</span>
-                      <span className="side-change">{formatChange(change(values, fromIdx, toIdx, m.unit), m.unit)}</span>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+            {measures.map((m) => {
+              const p = periodFor(file, m, view.from);
+              return (
+                <tr key={m.id} className={m.id === measure.id ? 'is-on' : undefined}>
+                  <th scope="row">
+                    <button type="button" aria-pressed={m.id === measure.id} onClick={() => onView({ measure: m.id })}>{m.label}</button>
+                    <small>{years[p.from]} to {years[p.to]}</small>
+                  </th>
+                  {columns.map((c) => {
+                    const values = places[c.key].v[m.id];
+                    return (
+                      <td key={c.key}>
+                        <span className="side-value">{format(values?.[p.to], m.unit)}</span>
+                        <span className="side-change">{formatChange(change(values, p.from, p.to, m.unit), m.unit)}</span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
             <tr>
               <th scope="row"><span className="side-plain">Mapped data centers</span></th>
               {columns.map((c) => (
@@ -280,9 +295,10 @@ export default function Compare({ file, mapped, view, fromIdx, nearby, radius, o
         <h3>How to read this</h3>
         <ul>
           <li><strong>It shows what changed, not why.</strong> Data centers get built where land, power and fiber already are. Those places were different from their neighbors before anything was built.</li>
-          <li><strong>The county is the unit.</strong> It is the smallest area with a figure for every year back to {years[0]}. A building on one edge of a county says little about the other edge.</li>
-          <li><strong>Every year is a five-year average.</strong> {latest} means {latest - 4} through {latest}. Lines move slowly, and a sudden change takes years to show up in full.</li>
-          <li><strong>These are survey estimates.</strong> Small counties have wide margins of error, and this page does not show them yet.</li>
+          <li><strong>The county is the unit.</strong> It is the smallest area with a figure for every year. A building on one edge of a county says little about the other edge.</li>
+          <li><strong>The Census figures are five-year averages.</strong> 2024 means 2020 through 2024. Lines move slowly, and a sudden change takes years to show up in full. They are survey estimates, and small counties have wide margins of error that this page does not show yet.</li>
+          <li><strong>The electricity price belongs to the utilities, not the county.</strong> It is what households of the utilities serving a county paid on average. Two counties served by one utility get the same figure.</li>
+          <li><strong>Drought is not water use.</strong> No public source counts recent water use by county. Time in drought shows how dry a place has been, which is where water use matters most.</li>
           <li><strong>The suggested counties match on population in {years[0]}</strong> and on nothing else.</li>
         </ul>
       </div>

@@ -17,8 +17,9 @@ export default function Home() {
           <span className="claim" aria-hidden="true">data centers are on the open map of the United States. Find the ones near you.</span>
         </h1>
         <p className="lede">
-          Type a U.S. address to see every mapped data center around it. Then put its county next to any others on
-          income, home values, rent, poverty and jobs, year by year since {firstYear}.
+          Type a U.S. address to see every mapped data center around it. Then see how counties with data centers
+          compare with counties without, on income, housing costs, electricity prices, drought and more, year by year
+          since {firstYear}.
         </p>
         <p className="stamp">Map data as of {formatDate(mapDataAsOf)}</p>
       </div>
@@ -37,9 +38,14 @@ export default function Home() {
             <li>Each entry is one mapped building or site, so a single campus can appear as several.</li>
             <li>Sizes are building footprints, measured from the map outline.</li>
             <li>
-              County figures come from the U.S. Census Bureau&rsquo;s{' '}
+              Population, income, housing and jobs come from the U.S. Census Bureau&rsquo;s{' '}
               <a href="https://www.census.gov/programs-surveys/acs">American Community Survey</a>, five-year
-              estimates, {firstYear} to {lastYear}. County outlines are the Bureau&rsquo;s own.
+              estimates, {firstYear} to {lastYear}.
+            </li>
+            <li>
+              Electricity prices come from the U.S. Energy Information Administration&rsquo;s yearly{' '}
+              <a href="https://www.eia.gov/electricity/data/eia861/">survey of every utility</a>. Drought comes from
+              the <a href="https://droughtmonitor.unl.edu/">U.S. Drought Monitor</a>.
             </li>
             <li>
               Addresses are looked up with the U.S. Census Bureau&rsquo;s public geocoder. This site does not keep them.
@@ -54,7 +60,9 @@ export default function Home() {
               not here yet either.
             </li>
             <li>
-              <strong>It does not show power or water use.</strong> A big footprint is not a measurement of either.
+              <strong>It does not show how much power or water a data center uses.</strong> Operators rarely publish
+              that, and no public source counts recent water use by county. Electricity prices and drought are the
+              closest public figures.
             </li>
             <li>
               <strong>It does not show cause.</strong> The county figures show what changed where data centers are and

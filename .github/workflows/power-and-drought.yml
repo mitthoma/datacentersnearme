@@ -1,0 +1,53 @@
+name: Power and drought
+
+# Pulls household electricity prices (EIA) and drought figures (U.S. Drought
+# Monitor) for every county. Neither source needs a key.
+# The results are attached to the run. Nothing is written to the repository from here.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/fetch_electricity.py"
+      - "scripts/test_fetch_electricity.py"
+      - "scripts/fetch-drought.mjs"
+      - ".github/workflows/power-and-drought.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  electricity:
+    name: Fetch electricity prices
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openpyxl==3.1.5 xlrd==2.0.2
+      - run: python3 -m unittest test_fetch_electricity.py
+        working-directory: scripts
+      - run: python3 scripts/fetch_electricity.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electricity
+          path: public/electricity.json
+          retention-days: 7
+
+  drought:
+    name: Fetch drought figures
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/fetch-drought.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drought
+          path: public/drought.json
+          retention-days: 7

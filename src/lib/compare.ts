@@ -2,7 +2,7 @@
 // to do with the page so it can be tested.
 
 export type Series = Array<number | null>;
-export type Unit = 'people' | 'dollars' | 'percent';
+export type Unit = 'people' | 'dollars' | 'percent' | 'cents';
 
 export interface PlaceMeasures {
   n: string;
@@ -13,7 +13,15 @@ export interface MeasureInfo {
   id: string;
   label: string;
   unit: Unit;
-  table: string;
+  /** Census table, for the Census measures. */
+  table?: string;
+  /** Who publishes the figure, and where. */
+  credit?: string;
+  url?: string;
+  /** How the figure is worked out, when that needs saying. */
+  note?: string;
+  /** Set when each year's figure is an average over this many years ending in that year. */
+  averaged?: number;
 }
 
 export interface MeasuresFile {
@@ -23,6 +31,60 @@ export interface MeasuresFile {
   years: number[];
   measures: MeasureInfo[];
   places: Record<string, PlaceMeasures>;
+}
+
+/** A file from another source: same shape, its own years, and no place names. */
+export interface ExtraFile {
+  years: number[];
+  measures: MeasureInfo[];
+  places: Record<string, { v: Record<string, Series> }>;
+}
+
+/**
+ * Folds figures from other sources into the Census file. The years become
+ * every year any source covers, and each series is padded with gaps so that
+ * position N means the same year everywhere. A place the Census file does not
+ * name is left out, because it could not be labelled.
+ */
+export function mergeFiles(base: MeasuresFile, extras: ExtraFile[]): MeasuresFile {
+  const years = [...new Set([...base.years, ...extras.flatMap((e) => e.years)])].sort((a, b) => a - b);
+  const spread = (values: Series | undefined, from: number[]): Series => {
+    const at = new Map(from.map((y, i) => [y, i]));
+    return years.map((y) => values?.[at.get(y) ?? -1] ?? null);
+  };
+  const places: Record<string, PlaceMeasures> = {};
+  for (const [key, place] of Object.entries(base.places)) {
+    const v: Record<string, Series> = {};
+    for (const m of base.measures) v[m.id] = spread(place.v[m.id], base.years);
+    for (const extra of extras) for (const m of extra.measures) v[m.id] = spread(extra.places[key]?.v[m.id], extra.years);
+    places[key] = { n: place.n, v };
+  }
+  const census = base.measures.map((m) => ({ ...m, averaged: m.averaged ?? (m.table ? 5 : undefined) }));
+  return { ...base, years, measures: [...census, ...extras.flatMap((e) => e.measures)], places };
+}
+
+/**
+ * The stretch of years a measure can be compared over: from the wanted
+ * starting year (or ten years back when none is given) to the measure's
+ * latest year. Sources end in different years, so each measure has its own.
+ * An averaged measure is only compared across years at least that far apart,
+ * because closer years share the same underlying answers.
+ */
+export function periodFor(file: MeasuresFile, measure: MeasureInfo, wanted: number | null): { first: number; from: number; to: number; starts: number[] } {
+  const national = file.places.US?.v[measure.id] ?? [];
+  let first = national.findIndex(has);
+  let to = -1;
+  for (let i = national.length - 1; i >= 0; i--) if (has(national[i])) { to = i; break; }
+  if (first < 0 || to < 0) {
+    first = 0;
+    to = file.years.length - 1;
+  }
+  const gap = measure.averaged ?? 1;
+  const starts = file.years.filter((y, i) => i >= first && file.years[to] - y >= gap);
+  const target = wanted ?? file.years[to] - 10;
+  // The nearest allowed year to the one asked for.
+  const year = starts.length ? starts.reduce((best, y) => (Math.abs(y - target) < Math.abs(best - target) ? y : best), starts[0]) : file.years[first];
+  return { first, from: file.years.indexOf(year), to, starts };
 }
 
 const has = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -81,6 +143,7 @@ export function groupOf(value: number, cuts: number[]): number {
 export function format(value: number | null | undefined, unit: Unit): string {
   if (!has(value)) return 'no data';
   if (unit === 'percent') return `${value.toFixed(1)}%`;
+  if (unit === 'cents') return `${value.toFixed(1)}¢`;
   if (unit === 'dollars') return `$${Math.round(value).toLocaleString('en-US')}`;
   return Math.round(value).toLocaleString('en-US');
 }
@@ -96,6 +159,7 @@ export function formatChange(value: number | null | undefined, unit: Unit): stri
 /** Short form for chart axes: $80k, 1.2M, 12%. */
 export function formatAxis(value: number, unit: Unit): string {
   if (unit === 'percent') return `${Number(value.toFixed(1))}%`;
+  if (unit === 'cents') return `${Number(value.toFixed(1))}¢`;
   const abs = Math.abs(value);
   const short = abs >= 1_000_000 ? `${Number((value / 1_000_000).toFixed(1))}M` : abs >= 10_000 ? `${Math.round(value / 1000)}k` : Math.round(value).toLocaleString('en-US');
   return unit === 'dollars' ? `$${short}` : short;
@@ -106,4 +170,88 @@ export function shortName(name: string, sameStateAs?: string): string {
   const [county, state] = name.split(', ');
   if (!state) return name;
   return sameStateAs && sameStateAs.endsWith(`, ${state}`) ? county : name;
+}
+
+/** The gap between two figures of the same kind, signed, in the unit a reader expects. */
+export function formatGap(a: number | null | undefined, b: number | null | undefined, unit: Unit, mode: 'change' | 'actual'): string {
+  if (!has(a) || !has(b)) return 'no data';
+  const gap = a - b;
+  const sign = gap > 0 ? '+' : gap < 0 ? '−' : '';
+  const size = Math.abs(gap);
+  // Two changes, or two rates, differ by points. Two amounts differ by an amount.
+  if (mode === 'change' || unit === 'percent') return `${sign}${size.toFixed(1)} pts`;
+  if (unit === 'cents') return `${sign}${size.toFixed(1)}¢`;
+  if (unit === 'dollars') return `${sign}$${Math.round(size).toLocaleString('en-US')}`;
+  return `${sign}${Math.round(size).toLocaleString('en-US')}`;
+}
+
+/** Counties are compared with counties of about the same size. These are the sizes, by people living there. */
+export const SIZE_BANDS = [
+  { label: 'Under 50,000', below: 50_000 },
+  { label: '50,000 to 250,000', below: 250_000 },
+  { label: '250,000 to 1 million', below: 1_000_000 },
+  { label: 'Over 1 million', below: Infinity },
+];
+
+export function bandOf(population: number): number {
+  return SIZE_BANDS.findIndex((b) => population < b.below);
+}
+
+/** A county's latest published population, or null. */
+export function latestPopulation(file: MeasuresFile, fips: string): number | null {
+  const values = file.places[fips]?.v.population ?? [];
+  for (let i = values.length - 1; i >= 0; i--) if (has(values[i])) return values[i] as number;
+  return null;
+}
+
+export interface GroupChoice {
+  /** 'US', or a two-digit state code. */
+  scope: string;
+  /** A size band, or null for every size. */
+  band: number | null;
+  /** How many mapped data centers put a county in the "with" group. */
+  min: number;
+}
+
+/**
+ * Sorts counties into those with mapped data centers and those with none.
+ * A county with some, but fewer than `min`, is in neither group: it would
+ * blur both.
+ */
+export function splitCounties(file: MeasuresFile, mapped: Record<string, number>, choice: GroupChoice): { withCenters: string[]; without: string[]; between: number } {
+  const withCenters: string[] = [];
+  const without: string[] = [];
+  let between = 0;
+  for (const key of Object.keys(file.places)) {
+    if (key.length !== 5 || (choice.scope !== 'US' && !key.startsWith(choice.scope))) continue;
+    const population = latestPopulation(file, key);
+    if (population === null || (choice.band !== null && bandOf(population) !== choice.band)) continue;
+    const count = mapped[key] ?? 0;
+    if (count >= choice.min) withCenters.push(key);
+    else if (count === 0) without.push(key);
+    else between++;
+  }
+  return { withCenters, without, between };
+}
+
+export interface Summary {
+  n: number;
+  p10: number;
+  q1: number;
+  median: number;
+  q3: number;
+  p90: number;
+}
+
+/** The middle county and the spread around it. Null when there are no figures. */
+export function summarize(values: Array<number | null>): Summary | null {
+  const sorted = values.filter(has).sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const at = (q: number) => {
+    const pos = (sorted.length - 1) * q;
+    const low = Math.floor(pos);
+    const high = Math.ceil(pos);
+    return sorted[low] + (sorted[high] - sorted[low]) * (pos - low);
+  };
+  return { n: sorted.length, p10: at(0.1), q1: at(0.25), median: at(0.5), q3: at(0.75), p90: at(0.9) };
 }

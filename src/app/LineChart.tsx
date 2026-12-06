@@ -21,8 +21,9 @@ interface Props {
   lines: Line[];
   unit: Unit;
   mode: 'change' | 'actual';
-  /** Position of the first year to draw. */
+  /** Positions of the first and last year to draw. Sources end in different years. */
   start: number;
+  end: number;
   label: string;
 }
 
@@ -43,7 +44,7 @@ function ticks(min: number, max: number): number[] {
   return out;
 }
 
-export default function LineChart({ years, lines, unit, mode, start, label }: Props) {
+export default function LineChart({ years, lines, unit, mode, start, end, label }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(760);
   const [at, setAt] = useState<number | null>(null);
@@ -62,18 +63,18 @@ export default function LineChart({ years, lines, unit, mode, start, label }: Pr
   const pad = { top: 14, right: wide ? 178 : 14, bottom: 30, left: 52 };
   const innerW = width - pad.left - pad.right;
   const innerH = HEIGHT - pad.top - pad.bottom;
-  const last = years.length - 1;
+  const last = Math.min(end, years.length - 1);
 
   const scale = useMemo(() => {
-    const all = lines.flatMap((l) => l.values.slice(start).filter(has));
+    const all = lines.flatMap((l) => l.values.slice(start, end + 1).filter(has));
     if (mode === 'change') all.push(0);
     const t = ticks(Math.min(...all, Infinity) === Infinity ? 0 : Math.min(...all), Math.max(...all, -Infinity) === -Infinity ? 1 : Math.max(...all));
     return { ticks: t, min: t[0], max: t[t.length - 1] };
-  }, [lines, mode, start]);
+  }, [lines, mode, start, end]);
 
   const x = (i: number) => pad.left + (last === start ? innerW / 2 : ((i - start) / (last - start)) * innerW);
   const y = (v: number) => pad.top + innerH - ((v - scale.min) / (scale.max - scale.min)) * innerH;
-  const tick = (v: number) => (mode === 'change' ? formatChange(v, unit).replace('.0', '') : formatAxis(v, unit));
+  const tick = (v: number) => (mode === 'change' ? formatChange(v, unit).replace(/\.0(?=%| pts)/, '') : formatAxis(v, unit));
 
   const paths = lines.map((l) => {
     let d = '';
@@ -87,9 +88,9 @@ export default function LineChart({ years, lines, unit, mode, start, label }: Pr
       d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
       pen = true;
     }
-    let end = -1;
-    for (let i = last; i >= start; i--) if (has(l.values[i])) { end = i; break; }
-    return { line: l, d, end };
+    let tip = -1;
+    for (let i = last; i >= start; i--) if (has(l.values[i])) { tip = i; break; }
+    return { line: l, d, end: tip };
   });
 
   // Names at the right-hand end of each line, nudged apart so none overlap.

@@ -5,8 +5,9 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Compare from './Compare';
 import Controls from './Controls';
+import Groups from './Groups';
 import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
-import { change, format, formatAxis, formatChange, groupOf, quintiles, type MeasuresFile } from '@/lib/compare';
+import { change, format, formatAxis, formatChange, groupOf, mergeFiles, periodFor, quintiles, type ExtraFile, type MeasuresFile } from '@/lib/compare';
 import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { within } from '@/lib/near';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
@@ -51,6 +52,30 @@ function ring(origin: { lat: number; lon: number }, radiusMiles: number, steps =
   return points;
 }
 
+/** The map symbol for one data center: a pale tile with three dark shelves, like a server rack seen from the front. */
+function rackIcon(): ImageData {
+  const size = 48;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const c = canvas.getContext('2d')!;
+  c.fillStyle = '#08080a';
+  c.beginPath();
+  c.roundRect(3, 3, 42, 42, 9);
+  c.fill();
+  c.fillStyle = '#ece8e1';
+  c.beginPath();
+  c.roundRect(7, 7, 34, 34, 6);
+  c.fill();
+  for (const y of [13, 21.5, 30]) {
+    c.fillStyle = '#08080a';
+    c.fillRect(12, y, 24, 5);
+    c.fillStyle = '#c9beff';
+    c.fillRect(30, y + 1.5, 3, 2);
+  }
+  return c.getImageData(0, 0, size, size);
+}
+
 const withHome = (view: View, fips: string): View => (view.home === fips ? view : { ...view, home: fips, vs: view.vs.map((v) => (v === fips ? null : v)) });
 
 export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mapped: Record<string, number> }) {
@@ -87,9 +112,11 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
   // The county figures and outlines are large, so they load after the page is on screen.
   useEffect(() => {
     let live = true;
-    fetch('/measures.json')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('not ok'))))
-      .then((f: MeasuresFile) => live && setFile(f))
+    const load = (path: string) => fetch(path).then((r) => (r.ok ? r.json() : Promise.reject(new Error('not ok'))));
+    // The Census file is required. The other two sources add measures, and the page still works if one is missing.
+    const extra = (path: string) => load(path).then((f: ExtraFile) => f).catch(() => null);
+    Promise.all([load('/measures.json') as Promise<MeasuresFile>, extra('/electricity.json'), extra('/drought.json')])
+      .then(([base, ...extras]) => live && setFile(mergeFiles(base, extras.filter((e): e is ExtraFile => e !== null))))
       .catch(() => live && setFailed(true));
     Promise.all([import('topojson-client'), import('us-atlas/counties-10m.json')])
       .then(([topojson, topology]) => {
@@ -118,13 +145,11 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
   }, [view, started]);
 
   const years = useMemo(() => file?.years ?? [], [file]);
-  const toIdx = years.length - 1;
-  const latest = years[toIdx];
-  const fromIdx = useMemo(() => {
-    const wanted = years.indexOf(view.from ?? latest - 10);
-    return wanted >= 0 && latest - years[wanted] >= 5 ? wanted : Math.max(0, years.indexOf(latest - 10));
-  }, [years, view.from, latest]);
   const measure = file?.measures.find((m) => m.id === view.measure) ?? file?.measures[0];
+  // Sources end in different years, so the measure in view decides which years are compared.
+  const period = useMemo(() => (file && measure ? periodFor(file, measure, view.from) : { first: 0, from: 0, to: 0, starts: [] as number[] }), [file, measure, view.from]);
+  const { from: fromIdx, to: toIdx } = period;
+  const latest = years[toIdx];
 
   /** The figure the map is shaded by, for one county: the latest value, or its change since the chosen year. */
   const figure = useCallback(
@@ -159,11 +184,16 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
     const m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.on('load', () => {
-      m.addSource('points', { type: 'geojson', data: { type: 'FeatureCollection', features: places.map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) } });
+      m.addSource('points', { type: 'geojson', cluster: true, clusterMaxZoom: 7, clusterRadius: 42, data: { type: 'FeatureCollection', features: places.map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) } });
       m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: square(p.lat, p.lon, p.areaM2) } })) } });
       m.addSource('ring', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       m.addLayer({ id: 'ring', type: 'line', source: 'ring', paint: { 'line-color': '#ece8e1', 'line-width': 1.2, 'line-dasharray': [2, 3], 'line-opacity': 0.7 } });
-      m.addLayer({ id: 'points', type: 'circle', source: 'points', maxzoom: 10.5, paint: { 'circle-color': '#c9beff', 'circle-opacity': 0.9, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 1.6, 7, 3.2, 10, 5], 'circle-stroke-color': '#08080a', 'circle-stroke-width': 0.6 } });
+      // Data centers are drawn as a small server-rack tile. Where several sit close together at a distance, one disc carries the count.
+      m.addImage('rack', rackIcon(), { pixelRatio: 2 });
+      m.addLayer({ id: 'cluster-glow', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#c9beff', 'circle-opacity': 0.35, 'circle-blur': 0.6, 'circle-radius': ['step', ['get', 'point_count'], 21, 10, 25, 50, 31, 150, 38] } });
+      m.addLayer({ id: 'clusters', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#ece8e1', 'circle-stroke-color': '#08080a', 'circle-stroke-width': 1.5, 'circle-radius': ['step', ['get', 'point_count'], 13, 10, 16, 50, 21, 150, 27] } });
+      m.addLayer({ id: 'cluster-count', type: 'symbol', source: 'points', filter: ['has', 'point_count'], layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': ['step', ['get', 'point_count'], 12, 50, 13, 150, 15], 'text-allow-overlap': true }, paint: { 'text-color': '#08080a', 'text-halo-color': '#08080a', 'text-halo-width': 0.3 } });
+      m.addLayer({ id: 'points', type: 'symbol', source: 'points', filter: ['!', ['has', 'point_count']], maxzoom: 13, layout: { 'icon-image': 'rack', 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 3, 0.62, 8, 0.9, 12, 1.1] } });
       m.addLayer({ id: 'columns', type: 'fill-extrusion', source: 'columns', minzoom: 9.5, paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 60, '#a4ebff', 400, '#c9beff', 900, '#ffd6e9'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.86 } });
       for (const layer of ['points', 'columns']) {
         m.on('click', layer, (e) => {
@@ -184,6 +214,18 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
         m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
         m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
       }
+      // A click on a count zooms in until it breaks apart.
+      m.on('click', 'clusters', (e) => {
+        const f = e.features?.[0];
+        if (!f || f.geometry.type !== 'Point') return;
+        const centre = f.geometry.coordinates as [number, number];
+        (m.getSource('points') as maplibregl.GeoJSONSource)
+          .getClusterExpansionZoom(f.properties?.cluster_id as number)
+          .then((zoom) => m.easeTo({ center: centre, zoom: Math.min(zoom + 0.4, 12) }))
+          .catch(() => m.easeTo({ center: centre, zoom: m.getZoom() + 2 }));
+      });
+      m.on('mouseenter', 'clusters', () => (m.getCanvas().style.cursor = 'pointer'));
+      m.on('mouseleave', 'clusters', () => (m.getCanvas().style.cursor = ''));
       setReady(true);
     });
     map.current = m;
@@ -210,7 +252,7 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
     m.on('mouseleave', 'heat', () => setHover(null));
     m.on('click', 'heat', (e) => {
       // A click that lands on a data center belongs to the data center.
-      if (m.queryRenderedFeatures(e.point, { layers: ['points', 'columns'] }).length) return;
+      if (m.queryRenderedFeatures(e.point, { layers: ['points', 'clusters', 'columns'] }).length) return;
       const props = e.features?.[0]?.properties as { fips?: string; name?: string } | undefined;
       const now = current.current;
       if (!props?.fips || !now.file || !now.measure) return;
@@ -264,10 +306,6 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
     // Strong from far away, where the pattern is the point. Faint up close, where streets and names matter more.
     m.setPaintProperty('heat', 'fill-opacity', shaded ? ['interpolate', ['linear'], ['zoom'], 5, 0.8, 8, 0.5, 11, 0.22] : 0);
     m.setPaintProperty('county-lines', 'line-opacity', shaded ? 0.7 : 0);
-    // On a shaded map the data centers switch to dark dots with a pale ring, so they read against every shade.
-    m.setPaintProperty('points', 'circle-color', shaded ? '#08080a' : '#c9beff');
-    m.setPaintProperty('points', 'circle-stroke-color', shaded ? '#ece8e1' : '#08080a');
-    m.setPaintProperty('points', 'circle-stroke-width', shaded ? 1 : 0.6);
   }, [layered, shaded, heat]);
 
   // Outline the county being looked at, and each county it is compared with in its chart colour.
@@ -368,22 +406,24 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
       </form>
       <p className="find-status" aria-live="polite">{status !== 'idle' && status !== 'busy' ? status : ''}</p>
 
-      {file ? <Controls file={file} view={view} fromYear={years[fromIdx]} withShade onView={patch} /> : null}
+      {file ? <Controls file={file} view={view} starts={period.starts} fromYear={years[fromIdx]} withShade onView={patch} /> : null}
 
       <div className="stage">
         <div className="map-wrap">
           <div ref={box} className="map" role="application" aria-label="Map of mapped data centers in the United States, with counties shaded by the chosen measure. The same figures are in the comparison after the map." />
           {shaded && heat && measure ? (
             <div className="legend">
-              <p className="legend-title">
-                {measure.label}, {view.mode === 'actual' ? latest : `change ${years[fromIdx]} to ${latest}`}
-              </p>
-              <div className="legend-scale" aria-hidden="true">
-                {HEAT_COLORS.map((color, i) => (
-                  <span key={color} style={{ background: color }}>{i < heat.cuts.length ? <i>{cut(heat.cuts[i])}</i> : null}</span>
-                ))}
+              <div>
+                <p className="legend-title">
+                  {measure.label}, {view.mode === 'actual' ? latest : `change ${years[fromIdx]} to ${latest}`}
+                </p>
+                <div className="legend-scale" aria-hidden="true">
+                  {HEAT_COLORS.map((color, i) => (
+                    <span key={color} style={{ background: color }}>{i < heat.cuts.length ? <i>{cut(heat.cuts[i])}</i> : null}</span>
+                  ))}
+                </div>
               </div>
-              <p className="legend-note">Each shade holds a fifth of U.S. counties. Lighter is higher. Dots are data centers.</p>
+              <p className="legend-note">Each shade holds a fifth of U.S. counties. Lighter is higher. A tile is a data center. A number is that many close together.</p>
               <p className="legend-hover" aria-live="off">{hover ? `${hoverPlace?.n ?? 'This county'}: ${hoverPlace ? say(figure(hover)) : 'no data'}` : 'Point at a county to read it. Click one to compare it.'}</p>
             </div>
           ) : null}
@@ -432,7 +472,10 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
       </div>
 
       {file ? (
-        <Compare file={file} mapped={mapped} view={view} fromIdx={fromIdx} nearby={nearby} radius={radius} onView={patch} onReplace={setView} />
+        <>
+          <Groups file={file} mapped={mapped} view={view} onView={patch} />
+          <Compare file={file} mapped={mapped} view={view} nearby={nearby} radius={radius} onView={patch} onReplace={setView} />
+        </>
       ) : (
         <p className="compare-wait" role="status">{failed ? 'The county figures did not load. Reload the page to try again.' : 'Loading county figures.'}</p>
       )}

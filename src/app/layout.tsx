@@ -6,7 +6,7 @@ const dots = Doto({ subsets: ['latin'], display: 'swap', variable: '--font-dots'
 const sans = Instrument_Sans({ subsets: ['latin'], display: 'swap', variable: '--font-sans' });
 
 const NAME = 'Data Centers Near Me';
-const DESCRIPTION = 'See every mapped data center near a U.S. address, then compare its county with others on income, home values, rent, poverty and jobs. Open data, with a source on every number.';
+const DESCRIPTION = 'See every mapped data center near a U.S. address, then compare its county with others on income, housing costs, electricity prices, drought and more. Open data, with a source on every number.';
 const REPO = 'https://github.com/mitthoma/datacentersnearme';
 
 export const metadata: Metadata = {
@@ -28,6 +28,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             {NAME}
           </span>
           <nav aria-label="Primary">
+            <a href="#groups">With and without</a>
+            <a href="#compare">Compare a county</a>
             <a href="#notes">What this is</a>
             <a href={REPO}>Code and data</a>
           </nav>
@@ -37,7 +39,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <p>
             Built by <a href="https://mitchell-codes.com">Mitchell Thomas</a>. Map data ©{' '}
             <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, Open Database License.
-            County figures from the U.S. Census Bureau.
+            County figures from the U.S. Census Bureau, the U.S. Energy Information Administration and the U.S. Drought Monitor.
           </p>
           <p>
             Something wrong or missing? <a href={`${REPO}/issues/new`}>Open an issue</a>, or{' '}

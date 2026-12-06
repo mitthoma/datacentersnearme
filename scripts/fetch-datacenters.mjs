@@ -80,7 +80,10 @@ async function fetchOsm() {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const res = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: QUERY }), headers: { 'user-agent': 'datacentersnearme (+https://github.com/mitthoma/datacentersnearme)' }, signal: AbortSignal.timeout(330_000) });
-        const json = JSON.parse(await res.text());
+        const body = await res.text();
+        // A busy server answers with an error page, not data. Say that, not "invalid JSON".
+        if (!res.ok || !body.trimStart().startsWith('{')) throw new Error(`answered with an error page, not data (HTTP ${res.status})`);
+        const json = JSON.parse(body);
         const asOf = Date.parse(json.osm3s?.timestamp_osm_base ?? '');
         const ageDays = (Date.now() - asOf) / 86_400_000;
         if (!Array.isArray(json.elements) || json.elements.length < 500) throw new Error(`only ${json.elements?.length} elements`);
@@ -94,7 +97,7 @@ async function fetchOsm() {
       await new Promise((r) => setTimeout(r, 15_000));
     }
   }
-  throw last;
+  throw new Error(`None of the ${SERVERS.length} OpenStreetMap query servers gave a usable answer, so nothing was written. Last: ${last.message}`);
 }
 
 if (import.meta.main) {
