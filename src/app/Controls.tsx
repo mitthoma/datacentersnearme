@@ -1,6 +1,6 @@
 'use client';
 
-import type { MeasuresFile } from '@/lib/compare';
+import { byTopic, type MeasuresFile } from '@/lib/compare';
 import type { View } from '@/lib/saved';
 
 interface Props {
@@ -18,16 +18,39 @@ interface Props {
 
 /** One set of choices drives the map shading, the group comparison, the chart and the table. */
 export default function Controls({ file, view, starts, fromYear, withMeasures = true, withShade, onView }: Props) {
+  const topics = byTopic(file.measures);
   return (
     <div className="controls">
       {withMeasures ? (
-        <div className="chips" role="group" aria-label="Measure">
-          {file.measures.map((m) => (
-            <button key={m.id} type="button" className="chip" aria-pressed={view.measure === m.id} onClick={() => onView({ measure: m.id })}>
-              {m.label}
-            </button>
-          ))}
-        </div>
+        <>
+          {/* Buttons under their topics on a wide screen. One menu on a phone, where sixteen buttons would fill the screen. */}
+          <div className="measure-pick">
+            {topics.map((t) => (
+              <div key={t.topic} className="topic" role="group" aria-label={t.topic}>
+                <span className="topic-name">{t.topic}</span>
+                <div className="chips">
+                  {t.measures.map((m) => (
+                    <button key={m.id} type="button" className="chip" aria-pressed={view.measure === m.id} onClick={() => onView({ measure: m.id })}>
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <label className="measure-menu">
+            <span>Measure</span>
+            <select value={view.measure} onChange={(e) => onView({ measure: e.target.value })}>
+              {topics.map((t) => (
+                <optgroup key={t.topic} label={t.topic}>
+                  {t.measures.map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        </>
       ) : null}
       <div className="controls-row">
         <div className="chips" role="group" aria-label="What to show">

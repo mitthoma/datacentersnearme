@@ -6,8 +6,9 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import Compare from './Compare';
 import Controls from './Controls';
 import Groups from './Groups';
+import Sources from './Sources';
 import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
-import { change, format, formatAxis, formatChange, groupOf, mergeFiles, periodFor, quintiles, type ExtraFile, type MeasuresFile } from '@/lib/compare';
+import { change, format, formatAxis, formatChange, groupOf, mergeFiles, periodFor, shadeCuts, type ExtraFile, type MeasuresFile } from '@/lib/compare';
 import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { within } from '@/lib/near';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
@@ -23,6 +24,8 @@ interface Origin {
 }
 
 const RADII = [10, 25, 50];
+/** One file per source other than the Census Bureau. Each is written by its own script in scripts/. */
+const OTHER_SOURCES = ['/jobs.json', '/house-prices.json', '/output.json', '/electricity.json', '/drought.json', '/air.json'];
 const STYLE = 'https://tiles.openfreemap.org/styles/dark';
 const SQFT_PER_M2 = 10.7639;
 
@@ -78,7 +81,7 @@ function rackIcon(): ImageData {
 
 const withHome = (view: View, fips: string): View => (view.home === fips ? view : { ...view, home: fips, vs: view.vs.map((v) => (v === fips ? null : v)) });
 
-export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mapped: Record<string, number> }) {
+export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly Row[]; mapped: Record<string, number>; mapDataAsOf: string }) {
   const places = useMemo(() => rows.map(([lat, lon, name, operator, areaM2, id]) => ({ lat, lon, name, operator, areaM2, id })), [rows]);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -115,7 +118,7 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
     const load = (path: string) => fetch(path).then((r) => (r.ok ? r.json() : Promise.reject(new Error('not ok'))));
     // The Census file is required. The other two sources add measures, and the page still works if one is missing.
     const extra = (path: string) => load(path).then((f: ExtraFile) => f).catch(() => null);
-    Promise.all([load('/measures.json') as Promise<MeasuresFile>, extra('/electricity.json'), extra('/drought.json')])
+    Promise.all([load('/measures.json') as Promise<MeasuresFile>, ...OTHER_SOURCES.map(extra)])
       .then(([base, ...extras]) => live && setFile(mergeFiles(base, extras.filter((e): e is ExtraFile => e !== null))))
       .catch(() => live && setFailed(true));
     Promise.all([import('topojson-client'), import('us-atlas/counties-10m.json')])
@@ -169,10 +172,10 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
       const v = figure(s.fips);
       if (v !== null) values.push([s.fips, v]);
     }
-    const cuts = quintiles(values.map(([, v]) => v));
+    const { cuts, floor } = shadeCuts(values.map(([, v]) => v));
     const groups: string[][] = [[], [], [], [], []];
     for (const [fips, v] of values) groups[groupOf(v, cuts)].push(fips);
-    return { cuts, groups };
+    return { cuts, floor, groups };
   }, [file, shapes, measure, figure]);
 
   // What a click on the map needs to know, kept current without rebuilding the map.
@@ -419,11 +422,13 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
                 </p>
                 <div className="legend-scale" aria-hidden="true">
                   {HEAT_COLORS.map((color, i) => (
-                    <span key={color} style={{ background: color }}>{i < heat.cuts.length ? <i>{cut(heat.cuts[i])}</i> : null}</span>
+                    <span key={color} style={{ background: color }}>{i < heat.cuts.length && !(heat.floor !== null && i === 0) ? <i>{cut(heat.cuts[i])}</i> : null}</span>
                   ))}
                 </div>
               </div>
-              <p className="legend-note">Each shade holds a fifth of U.S. counties. Lighter is higher. A tile is a data center. A number is that many close together.</p>
+              <p className="legend-note">
+                {heat.floor !== null ? `The darkest shade is every county at ${say(heat.floor)}. The rest are split in four.` : 'Each shade holds a fifth of U.S. counties.'} Lighter is higher. A tile is a data center. A number is that many close together.
+              </p>
               <p className="legend-hover" aria-live="off">{hover ? `${hoverPlace?.n ?? 'This county'}: ${hoverPlace ? say(figure(hover)) : 'no data'}` : 'Point at a county to read it. Click one to compare it.'}</p>
             </div>
           ) : null}
@@ -433,7 +438,7 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
             <div className="glance">
               <p className="glance-name">{homePlace.n}</p>
               <p className="glance-measure">{measure.label}</p>
-              <p className="glance-value">{format(homePlace.v[measure.id]?.[toIdx], measure.unit)}</p>
+              <p className={format(homePlace.v[measure.id]?.[toIdx], measure.unit).length > 9 ? 'glance-value is-long' : 'glance-value'}>{format(homePlace.v[measure.id]?.[toIdx], measure.unit)}</p>
               <dl>
                 {[[view.home, 'This county'], [stateKey, file?.places[stateKey]?.n], ['US', 'United States']].map(([key, name]) =>
                   key && name && file?.places[key] ? (
@@ -475,6 +480,7 @@ export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mappe
         <>
           <Groups file={file} mapped={mapped} view={view} onView={patch} />
           <Compare file={file} mapped={mapped} view={view} nearby={nearby} radius={radius} onView={patch} onReplace={setView} />
+          <Sources file={file} mapDataAsOf={mapDataAsOf} />
         </>
       ) : (
         <p className="compare-wait" role="status">{failed ? 'The county figures did not load. Reload the page to try again.' : 'Loading county figures.'}</p>

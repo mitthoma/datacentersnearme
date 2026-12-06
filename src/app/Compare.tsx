@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Controls from './Controls';
 import LineChart, { type Line } from './LineChart';
 import { HOME_COLOR, NATION_DASH, REFERENCE_COLOR, SERIES_COLORS, STATE_DASH } from '@/lib/colors';
-import { change, format, formatChange, periodFor, peersFor, relative, shortName, type MeasuresFile } from '@/lib/compare';
+import { byTopic, change, format, formatChange, isDifference, periodFor, peersFor, relative, shortName, type MeasuresFile } from '@/lib/compare';
 import { fromQuery, readSaved, toQuery, writeSaved, type Saved, type View } from '@/lib/saved';
 
 interface Props {
@@ -128,7 +128,9 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
     .map((c) => {
       const actual = places[c.key].v[measure.id] ?? [];
       return { key: c.key, name: c.name, color: c.color, dash: c.dash, strong: c.strong, actual, values: view.mode === 'change' ? relative(actual, fromIdx, measure.unit) : actual };
-    });
+    })
+    // A place with no figures at all for this measure is left off the chart. It still shows as "no data" in the table.
+    .filter((l) => l.strong || l.actual.some((v) => v !== null && v !== undefined));
   const stopsEarly = lines.some((l) => l.actual[toIdx] === null || l.actual[toIdx] === undefined);
 
   const used = new Set([home, ...view.vs.filter((v): v is string => Boolean(v))]);
@@ -144,7 +146,7 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
 
   const title =
     view.mode === 'change'
-      ? `${measure.label}: change since ${fromYear}, in ${measure.unit === 'percent' ? 'percentage points' : 'percent'}`
+      ? `${measure.label}: change since ${fromYear}, in ${measure.unit === 'percent' ? 'percentage points' : measure.unit === 'per1000' ? 'jobs per 1,000' : isDifference(measure.unit) ? 'points' : 'percent'}`
       : `${measure.label}, ${years[period.first]} to ${latest}`;
 
   function save() {
@@ -224,17 +226,7 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
         {stopsEarly ? (stateKey === '09' ? 'Connecticut replaced its counties with planning regions in 2022, so its county figures stop in 2021. ' : 'A line that stops early means the Census Bureau did not publish that year for that place. ') : ''}
         {measure.unit === 'dollars' || measure.unit === 'cents' ? 'Not adjusted for inflation, so read each county against the state and the country. ' : ''}
         {measure.note ? `${measure.note} ` : ''}
-        Source:{' '}
-        {measure.table ? (
-          <>
-            U.S. Census Bureau, American Community Survey five-year estimates,{' '}
-            <a href={`https://api.census.gov/data/${latest}/acs/acs5/groups/${measure.table}.html`}>table {measure.table}</a>.
-          </>
-        ) : (
-          <>
-            <a href={measure.url}>{measure.credit}</a>.
-          </>
-        )}
+        Source: {measure.url ? <a href={measure.url}>{measure.credit}</a> : measure.credit}.
       </p>
 
       <h3 className="table-title">Side by side</h3>
@@ -254,26 +246,34 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
             </tr>
           </thead>
           <tbody>
-            {measures.map((m) => {
-              const p = periodFor(file, m, view.from);
-              return (
-                <tr key={m.id} className={m.id === measure.id ? 'is-on' : undefined}>
-                  <th scope="row">
-                    <button type="button" aria-pressed={m.id === measure.id} onClick={() => onView({ measure: m.id })}>{m.label}</button>
-                    <small>{years[p.from]} to {years[p.to]}</small>
-                  </th>
-                  {columns.map((c) => {
-                    const values = places[c.key].v[m.id];
-                    return (
-                      <td key={c.key}>
-                        <span className="side-value">{format(values?.[p.to], m.unit)}</span>
-                        <span className="side-change">{formatChange(change(values, p.from, p.to, m.unit), m.unit)}</span>
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
+            {byTopic(measures).flatMap((t) => [
+              <tr key={t.topic} className="side-topic">
+                <th scope="colgroup" colSpan={columns.length + 1}>{t.topic}</th>
+              </tr>,
+              ...t.measures.map((m) => {
+                const p = periodFor(file, m, view.from);
+                return (
+                  <tr key={m.id} className={m.id === measure.id ? 'is-on' : undefined}>
+                    <th scope="row">
+                      <button type="button" aria-pressed={m.id === measure.id} onClick={() => onView({ measure: m.id })}>{m.label}</button>
+                      <small>{years[p.from]} to {years[p.to]}</small>
+                    </th>
+                    {columns.map((c) => {
+                      const values = places[c.key].v[m.id];
+                      return (
+                        <td key={c.key}>
+                          <span className="side-value">{format(values?.[p.to], m.unit)}</span>
+                          <span className="side-change">{formatChange(change(values, p.from, p.to, m.unit), m.unit)}</span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              }),
+            ])}
+            <tr className="side-topic">
+              <th scope="colgroup" colSpan={columns.length + 1}>The map</th>
+            </tr>
             <tr>
               <th scope="row"><span className="side-plain">Mapped data centers</span></th>
               {columns.map((c) => (
@@ -296,9 +296,9 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
         <ul>
           <li><strong>It shows what changed, not why.</strong> Data centers get built where land, power and fiber already are. Those places were different from their neighbors before anything was built.</li>
           <li><strong>The county is the unit.</strong> It is the smallest area with a figure for every year. A building on one edge of a county says little about the other edge.</li>
-          <li><strong>The Census figures are five-year averages.</strong> 2024 means 2020 through 2024. Lines move slowly, and a sudden change takes years to show up in full. They are survey estimates, and small counties have wide margins of error that this page does not show yet.</li>
-          <li><strong>The electricity price belongs to the utilities, not the county.</strong> It is what households of the utilities serving a county paid on average. Two counties served by one utility get the same figure.</li>
-          <li><strong>Drought is not water use.</strong> No public source counts recent water use by county. Time in drought shows how dry a place has been, which is where water use matters most.</li>
+          <li><strong>Each source has its own years and its own blind spots.</strong> The note under the chart says what the measure in view is. <a href="#sources">Every source is listed further down.</a></li>
+          <li><strong>Electricity figures belong to utilities, not counties.</strong> Two counties served by one utility get the same price and the same outage minutes.</li>
+          <li><strong>Drought is not water use.</strong> No public source counts recent water use by county.</li>
           <li><strong>The suggested counties match on population in {years[0]}</strong> and on nothing else.</li>
         </ul>
       </div>

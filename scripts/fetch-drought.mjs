@@ -134,6 +134,7 @@ async function main() {
         label: 'Time in drought',
         unit: 'percent',
         averaged: SPAN,
+        topic: 'Water and air',
         credit: 'U.S. Drought Monitor (National Drought Mitigation Center, USDA and NOAA)',
         url: 'https://droughtmonitor.unl.edu/DmData/DataDownload.aspx',
         note: 'The average share of the area in moderate drought or worse on the weekly maps of the five years ending in the year shown. It measures drought, not water use.',

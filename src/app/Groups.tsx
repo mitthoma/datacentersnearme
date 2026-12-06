@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import Controls from './Controls';
 import { GROUP_WITH_COLOR, GROUP_WITHOUT_COLOR } from '@/lib/colors';
-import { SIZE_BANDS, bandOf, change, format, formatChange, formatGap, latestPopulation, periodFor, shortName, splitCounties, summarize, type MeasuresFile, type Summary } from '@/lib/compare';
+import { SIZE_BANDS, bandOf, byTopic, change, format, formatChange, formatGap, latestPopulation, periodFor, shortName, splitCounties, summarize, type MeasuresFile, type Summary } from '@/lib/compare';
 import { GROUP_MINS, type View } from '@/lib/saved';
 
 interface Props {
@@ -128,7 +128,9 @@ export default function Groups({ file, mapped, view, onView }: Props) {
           <span role="columnheader">Gap</span>
           {home ? <span role="columnheader">{homeName}</span> : null}
         </div>
-        {rows.map(({ measure: m, period: p, withCenters, without, home: homeFigure }) => {
+        {byTopic(measures).flatMap((t) => [
+          <div key={t.topic} className="groups-topic" role="row"><span role="columnheader">{t.topic}</span></div>,
+          ...rows.filter((r) => t.measures.includes(r.measure)).map(({ measure: m, period: p, withCenters, without, home: homeFigure }) => {
           const enough = withCenters && without && withCenters.n >= TOO_FEW && without.n >= TOO_FEW;
           const lo = enough ? Math.min(withCenters.p10, without.p10) : 0;
           const hi = enough ? Math.max(withCenters.p90, without.p90) : 1;
@@ -157,7 +159,8 @@ export default function Groups({ file, mapped, view, onView }: Props) {
               {home ? <span role="cell" data-label={homeName}>{say(homeFigure, m.unit)}</span> : null}
             </div>
           );
-        })}
+          }),
+        ])}
       </div>
 
       <div className="reading">
