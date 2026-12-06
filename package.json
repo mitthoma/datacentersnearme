@@ -1,0 +1,30 @@
+{
+  "name": "datacentersnearme",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"scripts/*.test.mjs\" \"src/**/*.test.ts\"",
+    "data": "node scripts/fetch-datacenters.mjs"
+  },
+  "dependencies": {
+    "maplibre-gl": "^5.6.0",
+    "next": "15.5.28",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^8",
+    "eslint-config-next": "15.5.28",
+    "typescript": "^5"
+  }
+}
