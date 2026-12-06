@@ -36,6 +36,9 @@ export default function Story({ file, mapped, view, onView }: Props) {
       return s.withCenters.length > 0 && !(s.withCenters.length >= 5 && s.without.length >= 10);
     }).map((b) => b.label.toLowerCase());
   }, [file, mapped, scope, band, min]);
+  // Every county that counts as having data centers, whatever its size.
+  const total = useMemo(() => splitCounties(file, mapped, { scope, band: null, min }).withCenters.length, [file, mapped, scope, min]);
+  const list = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
   const states = useMemo(() => Object.entries(places).filter(([key]) => key.length === 2).map(([key, p]) => ({ key, name: p.n })).sort((a, b) => a.name.localeCompare(b.name)), [places]);
 
   const shown: MeasureInfo[] = useMemo(() => (preset.measures.length ? preset.measures.flatMap((id) => measures.filter((m) => m.id === id)) : measures), [preset, measures]);
@@ -66,9 +69,14 @@ export default function Story({ file, mapped, view, onView }: Props) {
     <section className="story" id="story" aria-labelledby="story-title">
       <h2 id="story-title">Do counties with data centers turn out differently?</h2>
       <p className="story-lede">
-        {many(counts.withCenters)} counties{where} have {min === 1 ? 'a mapped data center' : `${min} or more mapped data centers`}.{' '}
-        {size === 'matched' ? 'Each is compared with counties of the same size that have none.' : size === 'all' ? `They are compared with all ${many(counts.without)} that have none.` : `They are compared with the ${many(counts.without)} of that size that have none.`}
-        {leftOut.length ? ` Counties of ${leftOut.join(' and ')} people are left out: too few on one side to compare.` : ''}
+        {many(total)} {total === 1 ? 'county' : 'counties'}{where} {total === 1 ? 'has' : 'have'} {min === 1 ? 'a mapped data center' : `${min} or more mapped data centers`}.{' '}
+        {strata.length === 0 || counts.withCenters === 0
+          ? 'That is too few to compare.'
+          : size === 'matched'
+            ? `Each is compared with counties of the same size that have none.${leftOut.length ? ` Counties of ${list(leftOut)} people are left out: too few on one side.` : ''}`
+            : size === 'all'
+              ? `They are compared with all ${many(counts.without)} that have none.`
+              : `${many(counts.withCenters)} are that size. They are compared with the ${many(counts.without)} of that size that have none.`}
       </p>
 
       <div className="questions" role="group" aria-label="Pick a question">
@@ -84,11 +92,11 @@ export default function Story({ file, mapped, view, onView }: Props) {
           <strong>{different.length === 0 ? 'No real difference.' : `${judged.length - different.length} of ${judged.length} about the same.`}</strong>{' '}
           {different.length
             ? `Different: ${different.map((r) => r.measure.label.replace(/ \(.*\)$/, '').toLowerCase()).join(', ')}.`
-            : `On ${judged.length === 1 ? 'this measure' : `all ${judged.length} of these`}, counties with data centers look like counties without.`}
+            : `On ${judged.length === 1 ? 'this measure' : judged.length === 2 ? 'both of these' : `all ${judged.length} of these`}, counties with data centers look like counties without.`}
         </p>
       ) : (
         <p className="story-answer" aria-live="polite">
-          <strong>Too few counties to compare.</strong> Try the whole country, or count any data center.
+          <strong>Too few counties to compare.</strong> Try the whole country, or ignore size, under &ldquo;Change what is compared&rdquo;.
         </p>
       )}
 
