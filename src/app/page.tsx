@@ -18,13 +18,13 @@ export default function Home() {
         </h1>
         <p className="lede">
           Type a U.S. address to see every mapped data center around it. Then see how counties with data centers
-          compare with counties without, on income, housing costs, electricity prices, drought and more, year by year
-          since {firstYear}.
+          compare with counties without, on jobs, pay, housing costs, electricity prices, outages, drought, air
+          quality and more. Every figure is from a government source and linked.
         </p>
         <p className="stamp">Map data as of {formatDate(mapDataAsOf)}</p>
       </div>
 
-      <Explorer rows={rows} mapped={mapped} />
+      <Explorer rows={rows} mapped={mapped} mapDataAsOf={formatDate(mapDataAsOf)} />
 
       <section className="notes" id="notes">
         <div>
@@ -38,14 +38,10 @@ export default function Home() {
             <li>Each entry is one mapped building or site, so a single campus can appear as several.</li>
             <li>Sizes are building footprints, measured from the map outline.</li>
             <li>
-              Population, income, housing and jobs come from the U.S. Census Bureau&rsquo;s{' '}
-              <a href="https://www.census.gov/programs-surveys/acs">American Community Survey</a>, five-year
-              estimates, {firstYear} to {lastYear}.
-            </li>
-            <li>
-              Electricity prices come from the U.S. Energy Information Administration&rsquo;s yearly{' '}
-              <a href="https://www.eia.gov/electricity/data/eia861/">survey of every utility</a>. Drought comes from
-              the <a href="https://droughtmonitor.unl.edu/">U.S. Drought Monitor</a>.
+              The county figures come from the Census Bureau, the Bureau of Labor Statistics, the Bureau of Economic
+              Analysis, the Federal Housing Finance Agency, the Energy Information Administration, the Environmental
+              Protection Agency and the U.S. Drought Monitor. <a href="#sources">Each measure is listed with its
+              source and years.</a>
             </li>
             <li>
               Addresses are looked up with the U.S. Census Bureau&rsquo;s public geocoder. This site does not keep them.

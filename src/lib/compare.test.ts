@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bandOf, change, format, formatAxis, formatChange, formatGap, groupOf, mergeFiles, peersFor, periodFor, quintiles, relative, shortName, splitCounties, summarize, type MeasuresFile } from './compare.ts';
+import { bandOf, byTopic, change, format, formatAxis, formatChange, formatGap, groupOf, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, summarize, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';
 
@@ -91,7 +91,9 @@ test('mergeFiles: years line up across sources, missing years are gaps, unnamed 
   assert.deepEqual(merged.places['47001'].v.electricity, [null, 9, null, 11]);
   assert.deepEqual(merged.places['47003'].v.electricity, [null, null, null, null]);
   assert.equal(merged.places['99999'], undefined);
-  assert.deepEqual(merged.measures.map((m) => [m.id, m.averaged]), [['population', 5], ['electricity', undefined]]);
+  assert.deepEqual(merged.measures.map((m) => [m.id, m.averaged, m.topic, m.first, m.last]), [['population', 5, 'People and income', 2010, 2012], ['electricity', undefined, 'People and income', 2011, 2013]]);
+  assert.match(merged.measures[0].credit ?? '', /table B01003/);
+  assert.equal(merged.measures[0].url, 'https://api.census.gov/data/2012/acs/acs5/groups/B01003.html');
 });
 
 test('periodFor: each measure ends in its own latest year, and averaged measures keep their distance', () => {
@@ -125,4 +127,48 @@ test('summarize and formatGap', () => {
   assert.equal(formatGap(null, 1, 'people', 'actual'), 'no data');
   assert.equal(format(14.04, 'cents'), '14.0¢');
   assert.equal(formatAxis(15, 'cents'), '15¢');
+});
+
+test('topics: measures are listed in topic order and gathered under their topic', () => {
+  const power = { years: [2011], measures: [{ id: 'outages', label: 'Outages', unit: 'minutes' as const, topic: 'Power' }], places: { US: { v: { outages: [120] } } } };
+  const housing = { years: [2011], measures: [{ id: 'housePrices', label: 'House prices', unit: 'index' as const, topic: 'Housing' }], places: { US: { v: { housePrices: [104] } } } };
+  const merged = mergeFiles(base, [power, housing]);
+  assert.deepEqual(merged.measures.map((m) => m.id), ['population', 'housePrices', 'outages']);
+  assert.deepEqual(byTopic(merged.measures).map((g) => [g.topic, g.measures.length]), [['People and income', 1], ['Housing', 1], ['Power', 1]]);
+});
+
+test('a measure with no national figure still gets its own years', () => {
+  const air = { years: [2011, 2012, 2013], measures: [{ id: 'air', label: 'Air', unit: 'score' as const, topic: 'Water and air' }], places: { '47001': { v: { air: [null, 44, 41] } } } };
+  const merged = mergeFiles(base, [air]);
+  const measure = merged.measures.find((m) => m.id === 'air')!;
+  const period = periodFor(merged, measure, null);
+  assert.deepEqual([merged.years[period.first], merged.years[period.from], merged.years[period.to]], [2012, 2012, 2013]);
+});
+
+test('units: rates and scores change by points, amounts by percent, each written the way a reader expects', () => {
+  assert.equal(change([4.4, 11.8], 0, 1, 'per1000'), 7.4);
+  assert.equal(change([50, 44], 0, 1, 'score'), -6);
+  assert.equal(change([100, 180], 0, 1, 'index'), 80);
+  assert.equal(change([120, 90], 0, 1, 'minutes'), -25);
+  assert.equal(format(11.84, 'per1000'), '11.8 per 1,000');
+  assert.equal(format(199.2, 'index'), '199');
+  assert.equal(format(121.4, 'minutes'), '121 min');
+  assert.equal(format(49, 'score'), '49');
+  assert.equal(formatChange(7.4, 'per1000'), '+7.4 per 1,000');
+  assert.equal(formatChange(-6, 'score'), '−6.0 pts');
+  assert.equal(formatChange(80, 'index'), '+80.0%');
+  assert.equal(formatGap(11.8, 3.6, 'per1000', 'actual'), '+8.2 per 1,000');
+  assert.equal(formatGap(201, 199.2, 'index', 'actual'), '+1.8 pts');
+  assert.equal(formatGap(90, 121, 'minutes', 'actual'), '−31 min');
+  assert.equal(formatAxis(120, 'minutes'), '120 min');
+});
+
+test('shadeCuts: fifths normally, and a step of its own for a value most places share', () => {
+  assert.deepEqual(shadeCuts([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), { cuts: [3, 5, 7, 9], floor: null });
+  const mostlyZero = [...Array(12).fill(0), 1, 2, 3, 4, 5, 6, 7, 8];
+  const { cuts, floor } = shadeCuts(mostlyZero);
+  assert.equal(floor, 0);
+  assert.deepEqual(cuts, [1, 3, 5, 7]);
+  assert.deepEqual([0, 1, 2, 4, 6, 8].map((v) => groupOf(v, cuts)), [0, 1, 1, 2, 3, 4]);
+  assert.deepEqual(shadeCuts([0, 0, 0, 0, 0]), { cuts: [0, 0, 0, 0], floor: null });
 });

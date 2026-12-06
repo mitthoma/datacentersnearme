@@ -16,7 +16,7 @@ export interface View {
 }
 
 export const SLOTS = 4;
-export const MEASURE_IDS = ['population', 'income', 'homeValue', 'rent', 'poverty', 'unemployment', 'electricity', 'drought'];
+export const MEASURE_IDS = ['population', 'income', 'poverty', 'homeValue', 'rent', 'housePrices', 'unemployment', 'jobs', 'pay', 'hostingJobs', 'output', 'electricity', 'businessPower', 'outages', 'drought', 'air'];
 export const GROUP_MINS = [1, 5, 20];
 export const DEFAULT_VIEW: View = { home: null, vs: [null, null, null, null], measure: 'income', from: null, mode: 'change', heat: true, group: { scope: 'US', size: 'auto', min: 1 } };
 

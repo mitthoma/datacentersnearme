@@ -2,7 +2,17 @@
 // to do with the page so it can be tested.
 
 export type Series = Array<number | null>;
-export type Unit = 'people' | 'dollars' | 'percent' | 'cents';
+export type Unit = 'people' | 'dollars' | 'percent' | 'cents' | 'index' | 'per1000' | 'score' | 'minutes';
+
+/**
+ * Units whose change is a plain difference. A poverty rate going from 12% to
+ * 14% is up 2 points, not up 17%. Everything else changes in percent.
+ */
+export const isDifference = (unit: Unit): boolean => unit === 'percent' || unit === 'per1000' || unit === 'score';
+
+/** The order topics appear in, everywhere measures are listed. */
+export const TOPICS = ['People and income', 'Housing', 'Jobs and the economy', 'Power', 'Water and air'];
+const TOPIC_OF: Record<string, string> = { population: 'People and income', income: 'People and income', poverty: 'People and income', homeValue: 'Housing', rent: 'Housing', unemployment: 'Jobs and the economy', drought: 'Water and air' };
 
 export interface PlaceMeasures {
   n: string;
@@ -22,6 +32,10 @@ export interface MeasureInfo {
   note?: string;
   /** Set when each year's figure is an average over this many years ending in that year. */
   averaged?: number;
+  topic?: string;
+  /** The first and last year any place has a figure. Worked out when the files are folded together. */
+  first?: number;
+  last?: number;
 }
 
 export interface MeasuresFile {
@@ -59,8 +73,40 @@ export function mergeFiles(base: MeasuresFile, extras: ExtraFile[]): MeasuresFil
     for (const extra of extras) for (const m of extra.measures) v[m.id] = spread(extra.places[key]?.v[m.id], extra.years);
     places[key] = { n: place.n, v };
   }
-  const census = base.measures.map((m) => ({ ...m, averaged: m.averaged ?? (m.table ? 5 : undefined) }));
-  return { ...base, years, measures: [...census, ...extras.flatMap((e) => e.measures)], places };
+  const span = (id: string): { first?: number; last?: number } => {
+    const seen = years.map(() => false);
+    for (const place of Object.values(places)) place.v[id]?.forEach((v, i) => has(v) && (seen[i] = true));
+    const first = seen.indexOf(true);
+    return first < 0 ? {} : { first: years[first], last: years[seen.lastIndexOf(true)] };
+  };
+  const measures = [...base.measures, ...extras.flatMap((e) => e.measures)].map((m) => {
+    const range = span(m.id);
+    // The Census file predates these fields, so its measures get them here.
+    const census = m.table
+      ? {
+          averaged: 5,
+          credit: `U.S. Census Bureau, American Community Survey five-year estimates, table ${m.table}`,
+          url: `https://api.census.gov/data/${range.last ?? years[years.length - 1]}/acs/acs5/groups/${m.table}.html`,
+          note: 'A survey estimate averaged over five years. The year shown is the last of the five.',
+        }
+      : {};
+    return { ...census, ...m, ...range, topic: m.topic ?? TOPIC_OF[m.id] ?? TOPICS[0] };
+  });
+  const order = (m: MeasureInfo) => (TOPICS.indexOf(m.topic ?? '') + TOPICS.length + 1) % (TOPICS.length + 1);
+  measures.sort((a, b) => order(a) - order(b));
+  return { ...base, years, measures, places };
+}
+
+/** Measures in the order they are listed, gathered under their topics. */
+export function byTopic(measures: MeasureInfo[]): Array<{ topic: string; measures: MeasureInfo[] }> {
+  const out: Array<{ topic: string; measures: MeasureInfo[] }> = [];
+  for (const m of measures) {
+    const topic = m.topic ?? TOPICS[0];
+    const last = out[out.length - 1];
+    if (last && last.topic === topic) last.measures.push(m);
+    else out.push({ topic, measures: [m] });
+  }
+  return out;
 }
 
 /**
@@ -71,10 +117,11 @@ export function mergeFiles(base: MeasuresFile, extras: ExtraFile[]): MeasuresFil
  * because closer years share the same underlying answers.
  */
 export function periodFor(file: MeasuresFile, measure: MeasureInfo, wanted: number | null): { first: number; from: number; to: number; starts: number[] } {
+  // Most measures have a national figure, and its years are the measure's years. One or two (air quality) do not, so the span found across every place is used instead.
   const national = file.places.US?.v[measure.id] ?? [];
-  let first = national.findIndex(has);
-  let to = -1;
-  for (let i = national.length - 1; i >= 0; i--) if (has(national[i])) { to = i; break; }
+  let first = measure.first !== undefined ? file.years.indexOf(measure.first) : national.findIndex(has);
+  let to = measure.last !== undefined ? file.years.indexOf(measure.last) : -1;
+  if (to < 0) for (let i = national.length - 1; i >= 0; i--) if (has(national[i])) { to = i; break; }
   if (first < 0 || to < 0) {
     first = 0;
     to = file.years.length - 1;
@@ -98,7 +145,7 @@ export function change(values: Series | undefined, from: number, to: number, uni
   const a = values?.[from];
   const b = values?.[to];
   if (!has(a) || !has(b)) return null;
-  if (unit === 'percent') return Math.round((b - a) * 10) / 10;
+  if (isDifference(unit)) return Math.round((b - a) * 10) / 10;
   if (a === 0) return null;
   return Math.round(((b - a) / a) * 1000) / 10;
 }
@@ -133,6 +180,23 @@ export function quintiles(values: number[]): number[] {
   return [0.2, 0.4, 0.6, 0.8].map((q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]);
 }
 
+/**
+ * Cut points for shading a map in five steps. Normally each step holds a fifth
+ * of the places. When a great many places share the lowest value (most
+ * counties have no jobs in a small industry, say), fifths stop meaning
+ * anything, so those places take the first step on their own and the rest are
+ * split in four. `floor` is that shared value, or null when fifths were used.
+ */
+export function shadeCuts(values: number[]): { cuts: number[]; floor: number | null } {
+  const cuts = quintiles(values);
+  if (cuts.length < 4 || cuts[0] !== cuts[1]) return { cuts, floor: null };
+  const floor = cuts[0];
+  const rest = values.filter((v) => v > floor).sort((a, b) => a - b);
+  if (rest.length === 0) return { cuts, floor: null };
+  const at = (q: number) => rest[Math.min(rest.length - 1, Math.floor(q * rest.length))];
+  return { cuts: [rest[0], at(0.25), at(0.5), at(0.75)], floor };
+}
+
 /** Which of the five groups a value falls in, 0 (lowest) to 4 (highest). */
 export function groupOf(value: number, cuts: number[]): number {
   let g = 0;
@@ -144,22 +208,27 @@ export function format(value: number | null | undefined, unit: Unit): string {
   if (!has(value)) return 'no data';
   if (unit === 'percent') return `${value.toFixed(1)}%`;
   if (unit === 'cents') return `${value.toFixed(1)}¢`;
+  if (unit === 'per1000') return `${value.toFixed(1)} per 1,000`;
+  if (unit === 'minutes') return `${Math.round(value).toLocaleString('en-US')} min`;
   if (unit === 'dollars') return `$${Math.round(value).toLocaleString('en-US')}`;
   return Math.round(value).toLocaleString('en-US');
 }
 
-/** A change, signed. Rates change in points, everything else in percent. */
+/** A change, signed. Rates and scores change in points, everything else in percent. */
 export function formatChange(value: number | null | undefined, unit: Unit): string {
   if (!has(value)) return 'no data';
   const sign = value > 0 ? '+' : value < 0 ? '−' : '';
   const size = Math.abs(value).toFixed(1);
-  return unit === 'percent' ? `${sign}${size} pts` : `${sign}${size}%`;
+  if (unit === 'per1000') return `${sign}${size} per 1,000`;
+  return isDifference(unit) ? `${sign}${size} pts` : `${sign}${size}%`;
 }
 
 /** Short form for chart axes: $80k, 1.2M, 12%. */
 export function formatAxis(value: number, unit: Unit): string {
   if (unit === 'percent') return `${Number(value.toFixed(1))}%`;
   if (unit === 'cents') return `${Number(value.toFixed(1))}¢`;
+  if (unit === 'per1000') return `${Number(value.toFixed(1))}`;
+  if (unit === 'minutes') return `${Math.round(value)} min`;
   const abs = Math.abs(value);
   const short = abs >= 1_000_000 ? `${Number((value / 1_000_000).toFixed(1))}M` : abs >= 10_000 ? `${Math.round(value / 1000)}k` : Math.round(value).toLocaleString('en-US');
   return unit === 'dollars' ? `$${short}` : short;
@@ -178,9 +247,11 @@ export function formatGap(a: number | null | undefined, b: number | null | undef
   const gap = a - b;
   const sign = gap > 0 ? '+' : gap < 0 ? '−' : '';
   const size = Math.abs(gap);
-  // Two changes, or two rates, differ by points. Two amounts differ by an amount.
-  if (mode === 'change' || unit === 'percent') return `${sign}${size.toFixed(1)} pts`;
+  if (unit === 'per1000') return `${sign}${size.toFixed(1)} per 1,000`;
+  // Two changes, two rates or two scores differ by points. Two amounts differ by an amount.
+  if (mode === 'change' || isDifference(unit) || unit === 'index') return `${sign}${size.toFixed(1)} pts`;
   if (unit === 'cents') return `${sign}${size.toFixed(1)}¢`;
+  if (unit === 'minutes') return `${sign}${Math.round(size).toLocaleString('en-US')} min`;
   if (unit === 'dollars') return `${sign}$${Math.round(size).toLocaleString('en-US')}`;
   return `${sign}${Math.round(size).toLocaleString('en-US')}`;
 }
