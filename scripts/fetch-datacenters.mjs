@@ -8,7 +8,7 @@
 // Database License. Anything built from this file has to say so.
 import fs from 'node:fs';
 
-const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 const QUERY = `[out:json][timeout:300];
 area["ISO3166-1"="US"][admin_level=2]->.us;
 (
@@ -16,7 +16,7 @@ area["ISO3166-1"="US"][admin_level=2]->.us;
   nwr["building"="data_center"](area.us);
   nwr["man_made"="data_center"](area.us);
 );
-out tags center geom;`;
+out geom;`;
 
 /** Area of a ring of {lat, lon} points in square metres. Good to a percent or so at building scale. */
 export function ringArea(ring) {
@@ -44,11 +44,15 @@ export function distance(a, b) {
 export function normalize(elements) {
   const records = elements
     .map((e) => {
-      const lat = e.lat ?? e.center?.lat;
-      const lon = e.lon ?? e.center?.lon;
-      if (typeof lat !== 'number' || typeof lon !== 'number') return null;
       const t = e.tags ?? {};
-      const outer = e.type === 'way' ? e.geometry : e.members?.filter((m) => m.role !== 'inner' && m.geometry).flatMap((m) => [m.geometry])[0];
+      // A way carries its outline. A relation carries one outline per member; the first outer one is used.
+      const outer = e.type === 'way' ? e.geometry : e.members?.filter((m) => m.role !== 'inner' && m.geometry).map((m) => m.geometry)[0];
+      const middle = (ring) => (ring?.length ? { lat: ring.reduce((n, p) => n + p.lat, 0) / ring.length, lon: ring.reduce((n, p) => n + p.lon, 0) / ring.length } : null);
+      const boundsMiddle = e.bounds ? { lat: (e.bounds.minlat + e.bounds.maxlat) / 2, lon: (e.bounds.minlon + e.bounds.maxlon) / 2 } : null;
+      const at = e.type === 'node' ? { lat: e.lat, lon: e.lon } : (e.center ?? boundsMiddle ?? middle(outer));
+      const lat = at?.lat;
+      const lon = at?.lon;
+      if (typeof lat !== 'number' || typeof lon !== 'number') return null;
       const area = e.type === 'node' ? 0 : Math.round(ringArea(outer));
       return {
         id: `${e.type}/${e.id}`,
@@ -67,18 +71,25 @@ export function normalize(elements) {
   return kept.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+const MAX_AGE_DAYS = 14;
+
+/** Asks each server in turn and returns the first answer whose map data is recent. A server running on old data is skipped. */
 async function fetchOsm() {
   let last;
   for (const server of SERVERS) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const res = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: QUERY }), headers: { 'user-agent': 'datacentersnearme (+https://github.com/mitthoma/datacentersnearme)' }, signal: AbortSignal.timeout(330_000) });
-        const text = await res.text();
-        const json = JSON.parse(text);
-        if (Array.isArray(json.elements) && json.elements.length > 500) return json;
-        last = new Error(`${server}: only ${json.elements?.length} elements`);
+        const json = JSON.parse(await res.text());
+        const asOf = Date.parse(json.osm3s?.timestamp_osm_base ?? '');
+        const ageDays = (Date.now() - asOf) / 86_400_000;
+        if (!Array.isArray(json.elements) || json.elements.length < 500) throw new Error(`only ${json.elements?.length} elements`);
+        if (!(ageDays <= MAX_AGE_DAYS)) throw new Error(`map data is ${Math.round(ageDays)} days old`);
+        console.log(`answered by ${server}`);
+        return json;
       } catch (err) {
-        last = err;
+        last = new Error(`${server}: ${err.message}`);
+        console.log(`skipped ${last.message}`);
       }
       await new Promise((r) => setTimeout(r, 15_000));
     }

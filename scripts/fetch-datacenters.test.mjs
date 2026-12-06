@@ -18,7 +18,7 @@ test('distance: Nashville to Memphis is about 315 km', () => {
 test('normalize: a point inside a mapped building is the same facility and is dropped', () => {
   const square = [{ lat: 36, lon: -86 }, { lat: 36.001, lon: -86 }, { lat: 36.001, lon: -85.999 }, { lat: 36, lon: -85.999 }];
   const out = normalize([
-    { type: 'way', id: 1, center: { lat: 36.0005, lon: -85.9995 }, geometry: square, tags: { building: 'data_center', operator: 'Example' } },
+    { type: 'way', id: 1, bounds: { minlat: 36, maxlat: 36.001, minlon: -86, maxlon: -85.999 }, geometry: square, tags: { building: 'data_center', operator: 'Example' } },
     { type: 'node', id: 2, lat: 36.0006, lon: -85.9996, tags: { telecom: 'data_center' } },
     { type: 'node', id: 3, lat: 40, lon: -100, tags: { telecom: 'data_center', name: 'Far away' } },
     { type: 'node', id: 4, tags: {} },
