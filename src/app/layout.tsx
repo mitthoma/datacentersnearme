@@ -6,7 +6,7 @@ const dots = Doto({ subsets: ['latin'], display: 'swap', variable: '--font-dots'
 const sans = Instrument_Sans({ subsets: ['latin'], display: 'swap', variable: '--font-sans' });
 
 const NAME = 'Data Centers Near Me';
-const DESCRIPTION = 'Type a U.S. address and see every mapped data center around it: who runs it and how big it is. Built on open map data, with the gaps stated.';
+const DESCRIPTION = 'See every mapped data center near a U.S. address, then compare its county with others on income, home values, rent, poverty and jobs. Open data, with a source on every number.';
 const REPO = 'https://github.com/mitthoma/datacentersnearme';
 
 export const metadata: Metadata = {
@@ -37,6 +37,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <p>
             Built by <a href="https://mitchell-codes.com">Mitchell Thomas</a>. Map data ©{' '}
             <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, Open Database License.
+            County figures from the U.S. Census Bureau.
           </p>
           <p>
             Something wrong or missing? <a href={`${REPO}/issues/new`}>Open an issue</a>, or{' '}

@@ -1,10 +1,13 @@
 import Explorer from './Explorer';
-import { datacenters, formatDate, mapDataAsOf } from '@/lib/data';
+import { datacenters, formatDate, mapDataAsOf, measureYears } from '@/lib/data';
+import { mappedByCounty } from '@/lib/mapped';
 
 export default function Home() {
   // Sent to the browser as short rows to keep the page light: [lat, lon, name, operator, square metres, id].
   const rows = datacenters.map((d) => [d.lat, d.lon, d.name, d.operator, d.areaM2, d.id] as const);
   const count = datacenters.length.toLocaleString('en-US');
+  const mapped = mappedByCounty();
+  const [firstYear, lastYear] = measureYears();
 
   return (
     <div className="wrap">
@@ -14,12 +17,13 @@ export default function Home() {
           <span className="claim" aria-hidden="true">data centers are on the open map of the United States. Find the ones near you.</span>
         </h1>
         <p className="lede">
-          Type a U.S. address to see every mapped data center around it, who runs it and how big the building is.
+          Type a U.S. address to see every mapped data center around it. Then put its county next to any others on
+          income, home values, rent, poverty and jobs, year by year since {firstYear}.
         </p>
         <p className="stamp">Map data as of {formatDate(mapDataAsOf)}</p>
       </div>
 
-      <Explorer rows={rows} />
+      <Explorer rows={rows} mapped={mapped} />
 
       <section className="notes" id="notes">
         <div>
@@ -32,6 +36,11 @@ export default function Home() {
             </li>
             <li>Each entry is one mapped building or site, so a single campus can appear as several.</li>
             <li>Sizes are building footprints, measured from the map outline.</li>
+            <li>
+              County figures come from the U.S. Census Bureau&rsquo;s{' '}
+              <a href="https://www.census.gov/programs-surveys/acs">American Community Survey</a>, five-year
+              estimates, {firstYear} to {lastYear}. County outlines are the Bureau&rsquo;s own.
+            </li>
             <li>
               Addresses are looked up with the U.S. Census Bureau&rsquo;s public geocoder. This site does not keep them.
             </li>
@@ -48,9 +57,8 @@ export default function Home() {
               <strong>It does not show power or water use.</strong> A big footprint is not a measurement of either.
             </li>
             <li>
-              <strong>It says nothing yet about effects on the area.</strong> That part is being built. It will show
-              what has changed nearby next to the county and the state, with a source on every number, and it will
-              not claim a data center caused a change it cannot show.
+              <strong>It does not show cause.</strong> The county figures show what changed where data centers are and
+              where they are not. They cannot show why, and a county is a large area around one building.
             </li>
           </ul>
         </div>

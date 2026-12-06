@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import file from '../../data/datacenters.json';
 
 export interface DataCenter {
@@ -26,4 +28,10 @@ export const mapDataAsOf = data.osmDataAsOf ?? data.fetchedAt;
 
 export function formatDate(iso: string): string {
   return new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(iso));
+}
+
+/** First and last year of the county figures. Read when the site is built, so the page never states a range the file does not hold. */
+export function measureYears(): [first: number, last: number] {
+  const { years } = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public', 'measures.json'), 'utf8')) as { years: number[] };
+  return [years[0], years[years.length - 1]];
 }
