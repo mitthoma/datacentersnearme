@@ -12,17 +12,18 @@
 import fs from 'node:fs';
 
 const FIRST = 2010;
-const LAST = 2024;
+// The newest release is tried every time. A year the Census Bureau has not published yet is skipped.
+const LAST = new Date().getUTCFullYear() - 1;
 // B23025 (employment) starts in 2011. Missing cells are written as null.
 const VARS = ['B01003_001E', 'B19013_001E', 'B25077_001E', 'B25064_001E', 'B17001_001E', 'B17001_002E', 'B23025_003E', 'B23025_005E'];
 
 export const MEASURES = [
-  { id: 'population', label: 'Population', unit: 'people', table: 'B01003' },
-  { id: 'income', label: 'Median household income', unit: 'dollars', table: 'B19013' },
-  { id: 'homeValue', label: 'Median home value', unit: 'dollars', table: 'B25077' },
-  { id: 'rent', label: 'Median monthly rent', unit: 'dollars', table: 'B25064' },
-  { id: 'poverty', label: 'Poverty rate', unit: 'percent', table: 'B17001' },
-  { id: 'unemployment', label: 'Unemployment rate', unit: 'percent', table: 'B23025' },
+  { id: 'population', label: 'Population', unit: 'people', table: 'B01003', topic: 'People and income' },
+  { id: 'income', label: 'Median household income', unit: 'dollars', table: 'B19013', topic: 'People and income' },
+  { id: 'homeValue', label: 'Median home value', unit: 'dollars', table: 'B25077', topic: 'Housing' },
+  { id: 'rent', label: 'Median monthly rent', unit: 'dollars', table: 'B25064', topic: 'Housing' },
+  { id: 'poverty', label: 'Poverty rate', unit: 'percent', table: 'B17001', topic: 'People and income' },
+  { id: 'unemployment', label: 'Unemployment rate', unit: 'percent', table: 'B23025', topic: 'Jobs and the economy' },
 ];
 
 const num = (v) => {
@@ -36,6 +37,9 @@ export function toMeasures(row) {
   const [pop, income, home, rent, povU, pov, labor, unemp] = VARS.map((v) => num(row[v]));
   return { population: pop, income, homeValue: home, rent, poverty: rate(pov, povU), unemployment: rate(unemp, labor) };
 }
+
+/** False for a name the service has garbled: a question mark or a replacement character where a letter should be. */
+export const cleanName = (name) => typeof name === 'string' && name.length > 0 && !/[?\uFFFD]/.test(name);
 
 const KEY = process.env.CENSUS_API_KEY;
 
@@ -82,6 +86,8 @@ if (import.meta.main) {
     const index = years.push(year) - 1;
     const put = (key, name, row) => {
       const place = (places[key] ??= { n: name, v: Object.fromEntries(MEASURES.map((m) => [m.id, []])) });
+      // Keep the newest spelling. Early releases garble accented letters ("Do?a Ana"), so a garbled name never replaces a clean one.
+      if (cleanName(name) || !cleanName(place.n)) place.n = name;
       const values = toMeasures(row);
       for (const m of MEASURES) place.v[m.id][index] = values[m.id];
     };

@@ -1,15 +1,22 @@
-"""Builds public/electricity.json: the average price households pay for
-electricity, for every US county, every state and the country, by year.
+"""Builds public/electricity.json: what households and businesses pay for
+electricity, and how long the power is out, for every US county, every state
+and the country, by year.
 
     pip install openpyxl==3.1.5 xlrd==2.0.2
     python3 scripts/fetch_electricity.py
 
 Source: U.S. Energy Information Administration, Form EIA-861, the yearly
-survey every electric utility files. Two sheets are used from each year:
+survey every electric utility files. Three sheets are used from each year:
 
-  Sales to ultimate customers   what each utility billed households, and
-                                how much electricity it sold them
+  Sales to ultimate customers   what each utility billed households and
+                                businesses, and how much it sold them
   Service territory             which counties each utility serves
+  Reliability                   how many minutes the average customer of
+                                each utility was without power
+
+Three figures: the household price, the business price (commercial and
+industrial customers together, which is where a data center's bill lands),
+and outage minutes per customer, leaving out major storms.
 
 How a county's price is worked out, and what that leaves out:
 
@@ -28,51 +35,36 @@ How a county's price is worked out, and what that leaves out:
     Illinois in 2013 to 2015, off by at most 0.13 cents.
   * Prices are in the dollars of that year. They are not adjusted for
     inflation.
+  * Outage minutes are each utility's own report, averaged across the
+    utilities serving a county by how many customers each has. Days the
+    utility classed as major events, mostly big storms, are left out, so
+    the figure reflects the ordinary state of the grid. Utilities began
+    reporting this in 2013.
 
 No key is needed. The files are public.
 """
 
 import datetime
 import io
-import json
 import re
 import sys
-import unicodedata
-import urllib.request
-import zipfile
 
 import openpyxl
 import xlrd
 
+from common import county_index, get, number, squash, text, unzip, write
+
 FIRST = 2012
 OUT = 'public/electricity.json'
-CENSUS_NAMES = 'public/measures.json'
 PAGE = 'https://www.eia.gov/electricity/data/eia861/'
-
-STATES = {
-    'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California', 'CO': 'Colorado',
-    'CT': 'Connecticut', 'DE': 'Delaware', 'DC': 'District of Columbia', 'FL': 'Florida', 'GA': 'Georgia',
-    'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois', 'IN': 'Indiana', 'IA': 'Iowa', 'KS': 'Kansas', 'KY': 'Kentucky',
-    'LA': 'Louisiana', 'ME': 'Maine', 'MD': 'Maryland', 'MA': 'Massachusetts', 'MI': 'Michigan', 'MN': 'Minnesota',
-    'MS': 'Mississippi', 'MO': 'Missouri', 'MT': 'Montana', 'NE': 'Nebraska', 'NV': 'Nevada', 'NH': 'New Hampshire',
-    'NJ': 'New Jersey', 'NM': 'New Mexico', 'NY': 'New York', 'NC': 'North Carolina', 'ND': 'North Dakota',
-    'OH': 'Ohio', 'OK': 'Oklahoma', 'OR': 'Oregon', 'PA': 'Pennsylvania', 'RI': 'Rhode Island',
-    'SC': 'South Carolina', 'SD': 'South Dakota', 'TN': 'Tennessee', 'TX': 'Texas', 'UT': 'Utah', 'VT': 'Vermont',
-    'VA': 'Virginia', 'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming',
-}
 
 
 def download(year):
     """One year's zip. The newest year lives at one address and older years at another, so both are tried."""
     for url in (f'{PAGE}zip/f861{year}.zip', f'{PAGE}archive/zip/f861{year}.zip'):
-        try:
-            request = urllib.request.Request(url, headers={'User-Agent': 'datacentersnearme (github.com/mitthoma/datacentersnearme)'})
-            with urllib.request.urlopen(request, timeout=120) as response:
-                body = response.read()
-            if body[:2] == b'PK':
-                return zipfile.ZipFile(io.BytesIO(body))
-        except Exception:  # noqa: BLE001 - a missing year is expected, the caller decides what it means
-            continue
+        archive = unzip(get(url))
+        if archive:
+            return archive
     return None
 
 
@@ -87,19 +79,6 @@ def rows(archive, stem):
         return [sheet.row_values(i) for i in range(sheet.nrows)]
     book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     return [list(r) for r in book[book.sheetnames[0]].iter_rows(values_only=True)]
-
-
-def text(value):
-    return '' if value is None else str(value).strip()
-
-
-def number(value):
-    """Cells hold numbers, text numbers, blanks or a lone dot for 'withheld'. Anything that is not a number is zero."""
-    try:
-        n = float(value)
-        return n if n == n and n > 0 else 0.0
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def utility_id(value):
@@ -118,22 +97,68 @@ def column(header, *names):
 
 
 def sales(archive, year):
-    """(utility, state) -> household revenue and sales, split by whether the bill is full service."""
+    """One row per utility, state and kind of service: what households and businesses were billed, and how much they bought."""
     sheet = rows(archive, f'Sales_Ult_Cust_{year}')
     if not sheet:
         return None
     top = next(i for i, r in enumerate(sheet[:6]) if any(text(c).upper() == 'RESIDENTIAL' for c in r))
     head = next(i for i, r in enumerate(sheet[:8]) if any(text(c).lower() == 'utility number' for c in r))
-    revenue_at = next(i for i, c in enumerate(sheet[top]) if text(c).upper() == 'RESIDENTIAL')
-    sales_at = revenue_at + 1
-    if 'megawatt' not in text(sheet[head][sales_at]).lower() or 'dollar' not in text(sheet[head][revenue_at]).lower():
-        raise ValueError(f'{year}: the household columns are not where they were')
+
+    def block(name):
+        """Where a customer class starts. Each class is three columns: revenue, sales, customers."""
+        at = next(i for i, c in enumerate(sheet[top]) if text(c).upper() == name)
+        if 'dollar' not in text(sheet[head][at]).lower() or 'megawatt' not in text(sheet[head][at + 1]).lower():
+            raise ValueError(f'{year}: the {name.lower()} columns are not where they were')
+        return at
+
+    home, shop, plant = block('RESIDENTIAL'), block('COMMERCIAL'), block('INDUSTRIAL')
     id_at, state_at, service_at = column(sheet[head], 'Utility Number'), column(sheet[head], 'State'), column(sheet[head], 'Service Type')
     out = []
     for r in sheet[head + 1:]:
-        if len(r) <= sales_at or not utility_id(r[id_at]).isdigit():
+        if len(r) <= plant + 1 or not utility_id(r[id_at]).isdigit():
             continue
-        out.append({'utility': utility_id(r[id_at]), 'state': text(r[state_at]).upper(), 'service': text(r[service_at]).lower(), 'revenue': number(r[revenue_at]), 'mwh': number(r[sales_at])})
+        out.append({
+            'utility': utility_id(r[id_at]), 'state': text(r[state_at]).upper(), 'service': text(r[service_at]).lower(),
+            'revenue': number(r[home]), 'mwh': number(r[home + 1]),
+            # A data center is billed as a commercial or an industrial customer, depending on the utility. Both are counted.
+            'business_revenue': number(r[shop]) + number(r[plant]), 'business_mwh': number(r[shop + 1]) + number(r[plant + 1]),
+        })
+    return out
+
+
+def reliability(archive, year):
+    """(utility, state) -> (minutes the average customer was without power, number of customers), major events left out.
+
+    Utilities report under one of two standards, in two blocks of columns side by side. Whichever block a utility filled in is used.
+    """
+    sheet = rows(archive, f'Reliability_{year}')
+    if not sheet:
+        return {}
+    head = next(i for i, r in enumerate(sheet[:8]) if any(text(c).lower() == 'utility number' for c in r))
+    top = sheet[0]
+    blocks = []
+    # The customer count sits nine columns into the first block and six into the second.
+    for name, customers_offset in (('ieee standard', 9), ('other standard', 6)):
+        start = next((i for i, c in enumerate(top) if text(c).lower() == name), None)
+        if start is None:
+            continue
+        minutes_at, customers_at = start + 3, start + customers_offset
+        if 'saidi' not in text(sheet[head][minutes_at]).lower() or 'customer' not in text(sheet[head][customers_at]).lower():
+            raise ValueError(f'{year}: the reliability columns are not where they were')
+        blocks.append((minutes_at, customers_at))
+    id_at, state_at = column(sheet[head], 'Utility Number'), column(sheet[head], 'State')
+    out = {}
+    for r in sheet[head + 1:]:
+        if not utility_id(r[id_at]).isdigit():
+            continue
+        for minutes_at, customers_at in blocks:
+            if len(r) <= max(minutes_at, customers_at):
+                continue
+            minutes, customers = number(r[minutes_at]), number(r[customers_at])
+            # More than two weeks without power in an ordinary year is a typing error, not a measurement.
+            if 0 < minutes < 20000 and customers > 0:
+                out[(utility_id(r[id_at]), text(r[state_at]).upper())] = (minutes, customers)
+                break
     return out
 
 
@@ -149,33 +174,6 @@ def territory(archive, year):
         if len(r) > county_at and utility_id(r[id_at]).isdigit() and text(r[county_at]):
             served.setdefault((utility_id(r[id_at]), text(r[state_at]).upper()), set()).add(text(r[county_at]))
     return served
-
-
-def squash(name):
-    """County names are spelled a little differently by the two agencies. This strips them to what they share."""
-    n = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode().lower().replace('&', 'and').replace('saint ', 'st ').replace('sainte ', 'ste ')
-    n = re.sub(r'\b(county|parish|borough|census area|municipality|city and)\b', '', n)
-    return re.sub(r'[^a-z]', '', n)
-
-
-def county_index():
-    """(state abbreviation, squashed name) -> county code, from the names the Census file already holds."""
-    with open(CENSUS_NAMES, encoding='utf8') as f:
-        places = json.load(f)['places']
-    by_state = {name: abbreviation for abbreviation, name in STATES.items()}
-    index = {}
-    for code, place in places.items():
-        if len(code) != 5 or ', ' not in place['n']:
-            continue
-        county, state = place['n'].rsplit(', ', 1)
-        if state not in by_state:
-            continue
-        key = (by_state[state], squash(county))
-        # "Fairfax County" and "Fairfax city" squash differently because "city" is kept. Where two still collide, the county wins.
-        if key not in index or county.lower().endswith('county'):
-            index[key] = code
-    state_codes = {by_state[p['n']]: code for code, p in places.items() if len(code) == 2 and p['n'] in by_state}
-    return index, state_codes
 
 
 def price(revenue, mwh):
@@ -201,6 +199,11 @@ def whole_bill(parts):
     return [revenue, mwh]
 
 
+def average(pairs):
+    """Minutes without power, averaged over customers. `pairs` is [sum of minutes times customers, sum of customers]."""
+    return round(pairs[0] / pairs[1]) if pairs[1] > 0 else None
+
+
 def main():
     index, state_codes = county_index()
     this_year = datetime.date.today().year
@@ -212,52 +215,77 @@ def main():
         if not billed or not served:
             print(f'{year}: not published', file=sys.stderr)
             continue
-        county, state = {}, {}
+        outages = reliability(archive, year)
+
+        def counties_of(utility, state):
+            for name in served.get((utility, state), ()):
+                code = index.get((state, squash(name))) or index.get((state, squash(name) + 'city'))
+                if code:
+                    yield code
+                else:
+                    unmatched[(state, name)] = unmatched.get((state, name), 0) + 1
+
+        home, business, home_state, business_state = {}, {}, {}, {}
         for row in billed:
             if row['state'] in state_codes and row['service'] in ('bundled', 'energy', 'delivery'):
-                part = state.setdefault(state_codes[row['state']], {}).setdefault(row['service'], [0.0, 0.0])
-                part[0] += row['revenue']
-                part[1] += row['mwh']
+                code = state_codes[row['state']]
+                for target, revenue, mwh in ((home_state, 'revenue', 'mwh'), (business_state, 'business_revenue', 'business_mwh')):
+                    part = target.setdefault(code, {}).setdefault(row['service'], [0.0, 0.0])
+                    part[0] += row[revenue]
+                    part[1] += row[mwh]
             if row['service'] != 'bundled':
                 continue
-            for name in served.get((row['utility'], row['state']), ()):
-                code = index.get((row['state'], squash(name)))
-                if not code:
-                    unmatched[(row['state'], name)] = unmatched.get((row['state'], name), 0) + 1
-                    continue
-                c = county.setdefault(code, [0.0, 0.0])
-                c[0] += row['revenue']
-                c[1] += row['mwh']
-        result = {code: price(*v) for code, v in county.items()}
-        whole = {code: whole_bill(parts) for code, parts in state.items()}
-        result.update({code: price(*v) for code, v in whole.items()})
-        result['US'] = price(sum(v[0] for v in whole.values()), sum(v[1] for v in whole.values()))
+            for code in counties_of(row['utility'], row['state']):
+                for target, revenue, mwh in ((home, 'revenue', 'mwh'), (business, 'business_revenue', 'business_mwh')):
+                    c = target.setdefault(code, [0.0, 0.0])
+                    c[0] += row[revenue]
+                    c[1] += row[mwh]
+
+        dark, dark_state, dark_nation = {}, {}, [0.0, 0.0]
+        for (utility, state), (minutes, customers) in outages.items():
+            if state not in state_codes:
+                continue
+            for target in (dark_state.setdefault(state_codes[state], [0.0, 0.0]), dark_nation):
+                target[0] += minutes * customers
+                target[1] += customers
+            for code in counties_of(utility, state):
+                c = dark.setdefault(code, [0.0, 0.0])
+                c[0] += minutes * customers
+                c[1] += customers
+
+        def prices(by_county, by_state):
+            result = {code: price(*v) for code, v in by_county.items()}
+            whole = {code: whole_bill(parts) for code, parts in by_state.items()}
+            result.update({code: price(*v) for code, v in whole.items()})
+            result['US'] = price(sum(v[0] for v in whole.values()), sum(v[1] for v in whole.values()))
+            return result
+
+        outage_minutes = {code: average(v) for code, v in dark.items()}
+        outage_minutes.update({code: average(v) for code, v in dark_state.items()})
+        outage_minutes['US'] = average(dark_nation)
         years.append(year)
-        per_year.append(result)
-        print(f"{year}: {sum(1 for k, v in result.items() if len(k) == 5 and v)} counties, US {result['US']}", file=sys.stderr)
+        per_year.append({'electricity': prices(home, home_state), 'businessPower': prices(business, business_state), 'outages': outage_minutes})
+        latest = per_year[-1]
+        print(f"{year}: {sum(1 for k, v in latest['electricity'].items() if len(k) == 5 and v)} counties, US household {latest['electricity']['US']}, business {latest['businessPower']['US']}, outage minutes {latest['outages']['US']}", file=sys.stderr)
 
     if len(years) < 5:
         sys.exit('Fewer than five years came back. Not writing a file that thin.')
-    keys = sorted({k for result in per_year for k in result})
-    places = {k: {'v': {'electricity': [result.get(k) for result in per_year]}} for k in keys}
-    out = {
-        'source': 'U.S. Energy Information Administration, Form EIA-861',
-        'sourceUrl': PAGE,
-        'fetchedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
-        'years': years,
-        'measures': [{
-            'id': 'electricity',
-            'label': 'Household electricity price',
-            'unit': 'cents',
-            'credit': 'U.S. Energy Information Administration, Form EIA-861',
-            'url': PAGE,
-            'note': 'A county figure is the average price paid by households of the utilities that serve it. A utility that serves several counties counts the same in each.',
-        }],
-        'places': places,
-    }
-    with open(OUT, 'w', encoding='utf8') as f:
-        json.dump(out, f, separators=(',', ':'))
-    print(f'wrote {OUT}: {len(places)} places, years {years[0]} to {years[-1]}', file=sys.stderr)
+    credit = 'U.S. Energy Information Administration, Form EIA-861'
+    shared = 'A county figure belongs to the utilities that serve it. A utility that serves several counties counts the same in each.'
+    measures = [
+        {'id': 'electricity', 'label': 'Household electricity price', 'unit': 'cents', 'topic': 'Power', 'credit': credit, 'url': PAGE,
+         'note': f'Cents per kilowatt-hour, the average price paid by households. {shared}'},
+        {'id': 'businessPower', 'label': 'Business electricity price', 'unit': 'cents', 'topic': 'Power', 'credit': credit, 'url': PAGE,
+         'note': f'Cents per kilowatt-hour, the average price paid by commercial and industrial customers together, which is where a data center is billed. {shared}'},
+        {'id': 'outages', 'label': 'Power outage minutes', 'unit': 'minutes', 'topic': 'Power', 'credit': credit, 'url': PAGE,
+         'note': f'Minutes the average customer was without power in the year, leaving out days the utility classed as major events such as big storms. {shared}'},
+    ]
+    series = {m['id']: {} for m in measures}
+    for measure_id, by_place in series.items():
+        for key in {k for result in per_year for k in result[measure_id]}:
+            by_place[key] = [result[measure_id].get(key) for result in per_year]
+    counties = write(OUT, credit, PAGE, years, measures, series)
+    print(f'wrote {OUT}: {counties} counties, years {years[0]} to {years[-1]}', file=sys.stderr)
     worst = sorted(unmatched.items(), key=lambda kv: -kv[1])[:25]
     print(f'{len(unmatched)} county names could not be matched. Most frequent: {worst}', file=sys.stderr)
 
