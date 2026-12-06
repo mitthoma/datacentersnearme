@@ -11,11 +11,14 @@ export interface View {
   from: number | null;
   mode: 'change' | 'actual';
   heat: boolean;
+  /** The with-and-without comparison: where, which size of county, and how many data centers count. */
+  group: { scope: string; size: 'auto' | 'all' | 0 | 1 | 2 | 3; min: number };
 }
 
 export const SLOTS = 4;
-export const MEASURE_IDS = ['population', 'income', 'homeValue', 'rent', 'poverty', 'unemployment'];
-export const DEFAULT_VIEW: View = { home: null, vs: [null, null, null, null], measure: 'income', from: null, mode: 'change', heat: true };
+export const MEASURE_IDS = ['population', 'income', 'homeValue', 'rent', 'poverty', 'unemployment', 'electricity', 'drought'];
+export const GROUP_MINS = [1, 5, 20];
+export const DEFAULT_VIEW: View = { home: null, vs: [null, null, null, null], measure: 'income', from: null, mode: 'change', heat: true, group: { scope: 'US', size: 'auto', min: 1 } };
 
 const FIPS = /^\d{5}$/;
 
@@ -28,6 +31,9 @@ export function toQuery(view: View): string {
   if (view.from !== null) q.set('from', String(view.from));
   if (view.mode !== DEFAULT_VIEW.mode) q.set('show', view.mode);
   if (!view.heat) q.set('shade', 'off');
+  if (view.group.scope !== 'US') q.set('in', view.group.scope);
+  if (view.group.size !== 'auto') q.set('size', String(view.group.size));
+  if (view.group.min !== 1) q.set('min', String(view.group.min));
   return q.toString();
 }
 
@@ -43,6 +49,9 @@ export function fromQuery(search: string): View {
   while (vs.length < SLOTS) vs.push(null);
   const measure = q.get('measure') ?? '';
   const from = Number(q.get('from'));
+  const scope = q.get('in') ?? '';
+  const size = q.get('size') ?? '';
+  const min = Number(q.get('min'));
   return {
     home: home && FIPS.test(home) ? home : null,
     vs,
@@ -50,6 +59,11 @@ export function fromQuery(search: string): View {
     from: Number.isInteger(from) && from >= 2000 && from <= 2100 ? from : null,
     mode: q.get('show') === 'actual' ? 'actual' : 'change',
     heat: q.get('shade') !== 'off',
+    group: {
+      scope: /^\d{2}$/.test(scope) ? scope : 'US',
+      size: size === 'all' ? 'all' : /^[0-3]$/.test(size) ? (Number(size) as 0 | 1 | 2 | 3) : 'auto',
+      min: GROUP_MINS.includes(min) ? min : 1,
+    },
   };
 }
 
