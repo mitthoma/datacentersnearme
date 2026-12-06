@@ -1,6 +1,8 @@
 // A comparison is saved two ways: as a link (everything is in the address)
 // and as a short list kept in this browser. Nothing is stored on a server.
 
+import { PRESET_IDS } from './presets.ts';
+
 export interface View {
   /** The county being looked at, as its five-digit FIPS code. */
   home: string | null;
@@ -11,14 +13,16 @@ export interface View {
   from: number | null;
   mode: 'change' | 'actual';
   heat: boolean;
-  /** The with-and-without comparison: where, which size of county, and how many data centers count. */
-  group: { scope: string; size: 'auto' | 'all' | 0 | 1 | 2 | 3; min: number };
+  /** Which question the with-and-without comparison is answering. */
+  preset: string;
+  /** The with-and-without comparison: where, how size is handled, and how many data centers count. */
+  group: { scope: string; size: 'matched' | 'all' | 0 | 1 | 2 | 3; min: number };
 }
 
 export const SLOTS = 4;
 export const MEASURE_IDS = ['population', 'income', 'poverty', 'homeValue', 'rent', 'housePrices', 'unemployment', 'jobs', 'pay', 'hostingJobs', 'output', 'electricity', 'businessPower', 'outages', 'drought', 'air'];
 export const GROUP_MINS = [1, 5, 20];
-export const DEFAULT_VIEW: View = { home: null, vs: [null, null, null, null], measure: 'income', from: null, mode: 'change', heat: true, group: { scope: 'US', size: 'auto', min: 1 } };
+export const DEFAULT_VIEW: View = { home: null, vs: [null, null, null, null], measure: 'income', from: null, mode: 'change', heat: true, preset: 'glance', group: { scope: 'US', size: 'matched', min: 1 } };
 
 const FIPS = /^\d{5}$/;
 
@@ -32,7 +36,8 @@ export function toQuery(view: View): string {
   if (view.mode !== DEFAULT_VIEW.mode) q.set('show', view.mode);
   if (!view.heat) q.set('shade', 'off');
   if (view.group.scope !== 'US') q.set('in', view.group.scope);
-  if (view.group.size !== 'auto') q.set('size', String(view.group.size));
+  if (view.preset !== DEFAULT_VIEW.preset) q.set('q', view.preset);
+  if (view.group.size !== 'matched') q.set('size', String(view.group.size));
   if (view.group.min !== 1) q.set('min', String(view.group.min));
   return q.toString();
 }
@@ -59,9 +64,10 @@ export function fromQuery(search: string): View {
     from: Number.isInteger(from) && from >= 2000 && from <= 2100 ? from : null,
     mode: q.get('show') === 'actual' ? 'actual' : 'change',
     heat: q.get('shade') !== 'off',
+    preset: PRESET_IDS.includes(q.get('q') ?? '') ? (q.get('q') as string) : DEFAULT_VIEW.preset,
     group: {
       scope: /^\d{2}$/.test(scope) ? scope : 'US',
-      size: size === 'all' ? 'all' : /^[0-3]$/.test(size) ? (Number(size) as 0 | 1 | 2 | 3) : 'auto',
+      size: size === 'all' ? 'all' : /^[0-3]$/.test(size) ? (Number(size) as 0 | 1 | 2 | 3) : 'matched',
       min: GROUP_MINS.includes(min) ? min : 1,
     },
   };

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Controls from './Controls';
+import MeasureBar from './MeasureBar';
 import LineChart, { type Line } from './LineChart';
 import { HOME_COLOR, NATION_DASH, REFERENCE_COLOR, SERIES_COLORS, STATE_DASH } from '@/lib/colors';
 import { byTopic, change, format, formatChange, isDifference, periodFor, peersFor, relative, shortName, type MeasuresFile } from '@/lib/compare';
@@ -95,13 +95,13 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
   if (!home || !homePlace) {
     return (
       <section className="compare" id="compare" aria-labelledby="compare-title">
-        <h2 id="compare-title">Compare a county</h2>
+        <h2 id="compare-title">Look at one county</h2>
         <p className="compare-lede">
-          {home ? 'The Census Bureau publishes no figures under that county. Pick another.' : 'Search an address above, click a county on the map, or pick one by name. Then add the counties you want next to it.'}
+          {home ? 'There are no figures under that county. Pick another.' : 'Search an address, click the map, or type a county name.'}
         </p>
         <CountyPicker file={file} exclude={new Set()} label="Type a county name" onPick={(fips) => onView({ home: fips })} />
         <p className="suggest">
-          <span>Most mapped data centers:</span>
+          <span>Or start with:</span>
           {mostMapped.map(([key, n]) => (
             <button key={key} type="button" className="chip is-add" onClick={() => onView({ home: key })}>{places[key].n} ({n})</button>
           ))}
@@ -178,8 +178,7 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
       </div>
 
       <div className="versus">
-        <h3>Compared with</h3>
-        <ul className="versus-list">
+        <ul className="versus-list" aria-label="Compared with">
           {view.vs.map((key, slot) =>
             key && places[key] ? (
               <li key={key}>
@@ -190,46 +189,43 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
               </li>
             ) : null,
           )}
-          <li className="is-fixed">{stateName} and the United States, always</li>
+          <li className="is-fixed">{stateName} and the United States</li>
         </ul>
         {free >= 0 ? (
           <>
-            <CountyPicker file={file} exclude={used} label="Add a county by name" onPick={add} />
-            {peers.length ? (
+            <CountyPicker file={file} exclude={used} label="Add a county to compare" onPick={add} />
+            {peers.length || near.length ? (
               <p className="suggest">
-                <span>Similar in size, in {stateName}, {hasMapped ? 'with no mapped data centers' : 'with mapped data centers'}:</span>
+                {peers.length ? <span>Same size, {hasMapped ? 'no data centers' : 'with data centers'}:</span> : null}
                 {peers.map((k) => (
                   <button key={k} type="button" className="chip is-add" onClick={() => add(k)}>+ {shortName(places[k].n, homePlace.n)}</button>
                 ))}
-              </p>
-            ) : null}
-            {near.length ? (
-              <p className="suggest">
-                <span>Within {radius} miles of your search:</span>
-                {near.map((k) => (
+                {near.length ? <span>Within {radius} miles:</span> : null}
+                {near.slice(0, 3).map((k) => (
                   <button key={k} type="button" className="chip is-add" onClick={() => add(k)}>+ {shortName(places[k].n, homePlace.n)}</button>
                 ))}
               </p>
             ) : null}
           </>
         ) : (
-          <p className="fine">Four counties is the limit. Remove one to add another.</p>
+          <p className="fine">Four is the limit. Remove one to add another.</p>
         )}
       </div>
 
-      <Controls file={file} view={view} starts={period.starts} fromYear={fromYear} onView={onView} />
+      <MeasureBar file={file} view={view} starts={period.starts} fromYear={fromYear} label="Chart" onView={onView} />
 
       <h3 className="chart-title">{title}</h3>
       <LineChart years={years} lines={lines} unit={measure.unit} mode={view.mode} start={view.mode === 'change' ? fromIdx : period.first} end={toIdx} label={`Line chart. ${title}, for ${lines.map((l) => l.name).join(', ')}`} />
       <p className="fine">
-        {hideTotals ? 'The state and the country are left off this chart because their size would flatten every county. They are in the table. ' : ''}
-        {stopsEarly ? (stateKey === '09' ? 'Connecticut replaced its counties with planning regions in 2022, so its county figures stop in 2021. ' : 'A line that stops early means the Census Bureau did not publish that year for that place. ') : ''}
-        {measure.unit === 'dollars' || measure.unit === 'cents' ? 'Not adjusted for inflation, so read each county against the state and the country. ' : ''}
+        {hideTotals ? 'The state and the country are left off: their size would flatten every county. ' : ''}
+        {stopsEarly ? (stateKey === '09' ? 'Connecticut replaced its counties in 2022, so its county figures stop in 2021. ' : 'A line that stops early means that year was not published for that place. ') : ''}
+        {measure.unit === 'dollars' || measure.unit === 'cents' ? 'Not adjusted for inflation. ' : ''}
         {measure.note ? `${measure.note} ` : ''}
         Source: {measure.url ? <a href={measure.url}>{measure.credit}</a> : measure.credit}.
       </p>
 
-      <h3 className="table-title">Side by side</h3>
+      <details className="more">
+        <summary>Every measure, side by side</summary>
       <div className="scroll" tabIndex={0} role="region" aria-label="Every measure for every place in this comparison">
         <table className="side">
           <thead>
@@ -283,6 +279,7 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
           </tbody>
         </table>
       </div>
+      </details>
 
       <div className="keep">
         <button type="button" className="btn" onClick={save}>Save this comparison</button>
@@ -291,17 +288,6 @@ export default function Compare({ file, mapped, view, nearby, radius, onView, on
       </div>
       {savedList}
 
-      <div className="reading">
-        <h3>How to read this</h3>
-        <ul>
-          <li><strong>It shows what changed, not why.</strong> Data centers get built where land, power and fiber already are. Those places were different from their neighbors before anything was built.</li>
-          <li><strong>The county is the unit.</strong> It is the smallest area with a figure for every year. A building on one edge of a county says little about the other edge.</li>
-          <li><strong>Each source has its own years and its own blind spots.</strong> The note under the chart says what the measure in view is. <a href="#sources">Every source is listed further down.</a></li>
-          <li><strong>Electricity figures belong to utilities, not counties.</strong> Two counties served by one utility get the same price and the same outage minutes.</li>
-          <li><strong>Drought is not water use.</strong> No public source counts recent water use by county.</li>
-          <li><strong>The suggested counties match on population in {years[0]}</strong> and on nothing else.</li>
-        </ul>
-      </div>
     </section>
   );
 }

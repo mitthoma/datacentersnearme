@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Compare from './Compare';
-import Controls from './Controls';
-import Groups from './Groups';
+import MeasureBar from './MeasureBar';
+import Story from './Story';
 import Sources from './Sources';
 import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
 import { change, format, formatAxis, formatChange, groupOf, mergeFiles, periodFor, shadeCuts, type ExtraFile, type MeasuresFile } from '@/lib/compare';
@@ -13,7 +13,8 @@ import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { within } from '@/lib/near';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
 
-type Row = readonly [lat: number, lon: number, name: string | null, operator: string | null, areaM2: number, id: string];
+/** One mapped site. `kind` is 0 for a running data center, 1 for a campus mapped as land, 2 for one being built. */
+type Row = readonly [lat: number, lon: number, name: string | null, operator: string | null, areaM2: number, id: string, kind: 0 | 1 | 2];
 
 interface Origin {
   lat: number;
@@ -30,7 +31,9 @@ const STYLE = 'https://tiles.openfreemap.org/styles/dark';
 const SQFT_PER_M2 = 10.7639;
 
 const label = (r: { name: string | null; operator: string | null }) => r.name ?? r.operator ?? 'Unnamed data center';
-function sqft(m2: number): string {
+function sqft(m2: number, kind: number = 0): string {
+  if (kind === 2) return 'being built';
+  if (kind === 1) return 'campus, buildings not mapped';
   if (!(m2 > 0)) return 'size not mapped';
   const ft = m2 * SQFT_PER_M2;
   return ft >= 1_000_000 ? `${(ft / 1_000_000).toFixed(1)}M sq ft` : `${Math.max(1, Math.round(ft / 1000))}k sq ft`;
@@ -55,8 +58,8 @@ function ring(origin: { lat: number; lon: number }, radiusMiles: number, steps =
   return points;
 }
 
-/** The map symbol for one data center: a pale tile with three dark shelves, like a server rack seen from the front. */
-function rackIcon(): ImageData {
+/** The map symbol for one data center: a pale tile with three dark shelves, like a server rack seen from the front. One being built is the same tile, hollow. */
+function rackIcon(hollow: boolean): ImageData {
   const size = 48;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -70,6 +73,15 @@ function rackIcon(): ImageData {
   c.beginPath();
   c.roundRect(7, 7, 34, 34, 6);
   c.fill();
+  if (hollow) {
+    c.fillStyle = '#08080a';
+    c.beginPath();
+    c.roundRect(11, 11, 26, 26, 3);
+    c.fill();
+    c.fillStyle = '#ece8e1';
+    for (const y of [16, 22.5, 29]) c.fillRect(15, y, 18, 2.5);
+    return c.getImageData(0, 0, size, size);
+  }
   for (const y of [13, 21.5, 30]) {
     c.fillStyle = '#08080a';
     c.fillRect(12, y, 24, 5);
@@ -82,7 +94,7 @@ function rackIcon(): ImageData {
 const withHome = (view: View, fips: string): View => (view.home === fips ? view : { ...view, home: fips, vs: view.vs.map((v) => (v === fips ? null : v)) });
 
 export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly Row[]; mapped: Record<string, number>; mapDataAsOf: string }) {
-  const places = useMemo(() => rows.map(([lat, lon, name, operator, areaM2, id]) => ({ lat, lon, name, operator, areaM2, id })), [rows]);
+  const places = useMemo(() => rows.map(([lat, lon, name, operator, areaM2, id, kind]) => ({ lat, lon, name, operator, areaM2, id, kind })), [rows]);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const marker = useRef<maplibregl.Marker | null>(null);
@@ -187,18 +199,22 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     const m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.on('load', () => {
-      m.addSource('points', { type: 'geojson', cluster: true, clusterMaxZoom: 7, clusterRadius: 42, data: { type: 'FeatureCollection', features: places.map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) } });
-      m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: square(p.lat, p.lon, p.areaM2) } })) } });
+      const point = (p: (typeof places)[number]) => ({ type: 'Feature' as const, properties: { id: p.id, title: label(p), size: sqft(p.areaM2, p.kind) }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
+      m.addSource('underway', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 2).map(point) } });
+      m.addSource('points', { type: 'geojson', cluster: true, clusterMaxZoom: 7, clusterRadius: 42, data: { type: 'FeatureCollection', features: places.filter((p) => p.kind !== 2).map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2, p.kind) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) } });
+      m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 0).map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: square(p.lat, p.lon, p.areaM2) } })) } });
       m.addSource('ring', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       m.addLayer({ id: 'ring', type: 'line', source: 'ring', paint: { 'line-color': '#ece8e1', 'line-width': 1.2, 'line-dasharray': [2, 3], 'line-opacity': 0.7 } });
       // Data centers are drawn as a small server-rack tile. Where several sit close together at a distance, one disc carries the count.
-      m.addImage('rack', rackIcon(), { pixelRatio: 2 });
+      m.addImage('rack', rackIcon(false), { pixelRatio: 2 });
+      m.addImage('rack-building', rackIcon(true), { pixelRatio: 2 });
+      m.addLayer({ id: 'underway', type: 'symbol', source: 'underway', minzoom: 5, maxzoom: 13, layout: { 'icon-image': 'rack-building', 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 8, 0.85, 12, 1.05] } });
       m.addLayer({ id: 'cluster-glow', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#c9beff', 'circle-opacity': 0.35, 'circle-blur': 0.6, 'circle-radius': ['step', ['get', 'point_count'], 21, 10, 25, 50, 31, 150, 38] } });
       m.addLayer({ id: 'clusters', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#ece8e1', 'circle-stroke-color': '#08080a', 'circle-stroke-width': 1.5, 'circle-radius': ['step', ['get', 'point_count'], 13, 10, 16, 50, 21, 150, 27] } });
       m.addLayer({ id: 'cluster-count', type: 'symbol', source: 'points', filter: ['has', 'point_count'], layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': ['step', ['get', 'point_count'], 12, 50, 13, 150, 15], 'text-allow-overlap': true }, paint: { 'text-color': '#08080a', 'text-halo-color': '#08080a', 'text-halo-width': 0.3 } });
       m.addLayer({ id: 'points', type: 'symbol', source: 'points', filter: ['!', ['has', 'point_count']], maxzoom: 13, layout: { 'icon-image': 'rack', 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 3, 0.62, 8, 0.9, 12, 1.1] } });
       m.addLayer({ id: 'columns', type: 'fill-extrusion', source: 'columns', minzoom: 9.5, paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 60, '#a4ebff', 400, '#c9beff', 900, '#ffd6e9'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.86 } });
-      for (const layer of ['points', 'columns']) {
+      for (const layer of ['points', 'underway', 'columns']) {
         m.on('click', layer, (e) => {
           const f = e.features?.[0];
           if (!f) return;
@@ -255,7 +271,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     m.on('mouseleave', 'heat', () => setHover(null));
     m.on('click', 'heat', (e) => {
       // A click that lands on a data center belongs to the data center.
-      if (m.queryRenderedFeatures(e.point, { layers: ['points', 'clusters', 'columns'] }).length) return;
+      if (m.queryRenderedFeatures(e.point, { layers: ['points', 'underway', 'clusters', 'columns'] }).length) return;
       const props = e.features?.[0]?.properties as { fips?: string; name?: string } | undefined;
       const now = current.current;
       if (!props?.fips || !now.file || !now.measure) return;
@@ -409,11 +425,16 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
       </form>
       <p className="find-status" aria-live="polite">{status !== 'idle' && status !== 'busy' ? status : ''}</p>
 
-      {file ? <Controls file={file} view={view} starts={period.starts} fromYear={years[fromIdx]} withShade onView={patch} /> : null}
+      {file ? <MeasureBar file={file} view={view} starts={period.starts} fromYear={years[fromIdx]} label="Shade the map by" withNone onView={patch} /> : null}
 
       <div className="stage">
         <div className="map-wrap">
           <div ref={box} className="map" role="application" aria-label="Map of mapped data centers in the United States, with counties shaded by the chosen measure. The same figures are in the comparison after the map." />
+          <p className="map-key">
+            <span><i className="key-rack" aria-hidden="true" />Data center</span>
+            <span><i className="key-rack is-hollow" aria-hidden="true" />Being built</span>
+            <span><i className="key-count" aria-hidden="true">12</i>Several close together</span>
+          </p>
           {shaded && heat && measure ? (
             <div className="legend">
               <div>
@@ -427,9 +448,9 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
                 </div>
               </div>
               <p className="legend-note">
-                {heat.floor !== null ? `The darkest shade is every county at ${say(heat.floor)}. The rest are split in four.` : 'Each shade holds a fifth of U.S. counties.'} Lighter is higher. A tile is a data center. A number is that many close together.
+                {heat.floor !== null ? `Darkest: every county at ${say(heat.floor)}. The rest in four equal groups.` : 'Five equal groups of counties.'} Lighter is higher.
               </p>
-              <p className="legend-hover" aria-live="off">{hover ? `${hoverPlace?.n ?? 'This county'}: ${hoverPlace ? say(figure(hover)) : 'no data'}` : 'Point at a county to read it. Click one to compare it.'}</p>
+              <p className="legend-hover" aria-live="off">{hover ? `${hoverPlace?.n ?? 'This county'}: ${hoverPlace ? say(figure(hover)) : 'no data'}` : 'Point at a county to read it. Click it to look closer.'}</p>
             </div>
           ) : null}
         </div>
@@ -449,7 +470,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
                   ) : null,
                 )}
               </dl>
-              <p className="glance-foot">Change from {years[fromIdx]} to {latest}. <a href="#compare">Full comparison</a></p>
+              <p className="glance-foot">{years[fromIdx]} to {latest}. <a href="#compare">See the chart</a></p>
             </div>
           ) : null}
           {origin ? (
@@ -463,7 +484,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
                   <li key={f.id}>
                     <button type="button" onClick={() => map.current?.flyTo({ center: [f.lon, f.lat], zoom: 14.5, pitch: 60 })}>
                       <span className="results-name">{label(f)}</span>
-                      <span className="results-meta">{f.miles.toFixed(1)} mi, {sqft(f.areaM2)}{f.name && f.operator && f.operator !== f.name ? `, ${f.operator}` : ''}</span>
+                      <span className="results-meta">{f.miles.toFixed(1)} mi, {sqft(f.areaM2, f.kind)}{f.name && f.operator && f.operator !== f.name ? `, ${f.operator}` : ''}</span>
                     </button>
                   </li>
                 ))}
@@ -471,14 +492,14 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
               {found.length > 40 ? <p className="fine">Showing the nearest 40 of {found.length}.</p> : null}
             </>
           ) : homePlace ? null : (
-            <p className="results-empty">Enter an address to list what is around it. Or click a county on the map to see how it compares.</p>
+            <p className="results-empty">Search an address to list what is near it, or click a county.</p>
           )}
         </div>
       </div>
 
       {file ? (
         <>
-          <Groups file={file} mapped={mapped} view={view} onView={patch} />
+          <Story file={file} mapped={mapped} view={view} onView={patch} />
           <Compare file={file} mapped={mapped} view={view} nearby={nearby} radius={radius} onView={patch} onReplace={setView} />
           <Sources file={file} mapDataAsOf={mapDataAsOf} />
         </>

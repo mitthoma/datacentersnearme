@@ -6,7 +6,7 @@ const dots = Doto({ subsets: ['latin'], display: 'swap', variable: '--font-dots'
 const sans = Instrument_Sans({ subsets: ['latin'], display: 'swap', variable: '--font-sans' });
 
 const NAME = 'Data Centers Near Me';
-const DESCRIPTION = 'See every mapped data center near a U.S. address, then compare its county with others on jobs, pay, housing costs, electricity prices, outages, drought, air quality and more. Open data, with a source on every number.';
+const DESCRIPTION = 'See every mapped data center near a U.S. address, and whether counties with data centers turn out any different on power bills, jobs, housing, drought and air. Government data, every number sourced.';
 const REPO = 'https://github.com/mitthoma/datacentersnearme';
 
 export const metadata: Metadata = {
@@ -28,10 +28,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             {NAME}
           </span>
           <nav aria-label="Primary">
-            <a href="#groups">With and without</a>
-            <a href="#compare">Compare a county</a>
+            <a href="#story">With and without</a>
+            <a href="#compare">One county</a>
             <a href="#sources">Sources</a>
-            <a href="#notes">What this is</a>
             <a href={REPO}>Code and data</a>
           </nav>
         </header>

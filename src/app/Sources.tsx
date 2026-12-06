@@ -6,8 +6,10 @@ export default function Sources({ file, mapDataAsOf }: { file: MeasuresFile; map
     <section className="sources" id="sources" aria-labelledby="sources-title">
       <h2 id="sources-title">Where every number comes from</h2>
       <p className="sources-lede">
-        Every figure is published by a U.S. government agency or a federally funded program, and each one links to where it can be checked. Nothing is estimated or filled in here: where a source has no figure for a place, this page says no data.
+        Every figure comes from a U.S. government agency or a federally funded program. Nothing is estimated: where a source has no figure, the page says no data.
       </p>
+      <details className="more">
+        <summary>All {file.measures.length} measures, with sources and years</summary>
       <div className="scroll" tabIndex={0} role="region" aria-label="Sources for every measure">
         <table className="sources-table">
           <thead>
@@ -58,6 +60,7 @@ export default function Sources({ file, mapDataAsOf }: { file: MeasuresFile; map
           </tbody>
         </table>
       </div>
+      </details>
     </section>
   );
 }

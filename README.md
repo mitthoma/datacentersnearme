@@ -6,6 +6,8 @@ Type a U.S. address and see every mapped data center around it: who runs it and 
 
 Locations come from [OpenStreetMap](https://www.openstreetmap.org), the public map anyone can edit. It is the same source the U.S. Department of Energy's [open data center atlas](https://www.osti.gov/biblio/2550666) is built from. `scripts/fetch-datacenters.mjs` pulls every mapped data center in the United States and writes `data/datacenters.json`.
 
+Mappers tag data centers several ways, and the script reads all of them: buildings and equipment rooms, whole campuses drawn as industrial land, and sites being built. A campus that already has mapped buildings inside it is not counted twice. It lends its name and operator to buildings that have none. A site being built is shown on the map with its own symbol and is not counted as a running data center.
+
 Every county figure comes from a U.S. government agency or a federally funded program. The site lists each one with its source and years under "Where every number comes from". One script per source writes one file in `public/`:
 
 | Figures | Source | Script | Years |
@@ -33,13 +35,23 @@ County outlines are the Census Bureau's cartographic boundaries, by way of the `
 
 Addresses are turned into map points, and matched to a county, by the U.S. Census Bureau's public geocoder. This site does not store them. "Use my location" never leaves the browser.
 
-## Data center counties against the rest
+## Counties with data centers, against counties without
 
-One table puts every measure on one row: the middle county with mapped data centers, the middle county without, and the spread around each.
+The middle of the page asks the questions people ask, and answers each in a few rows:
 
-- **Size comes first.** Counties with data centers are mostly big metro counties, so comparing all of them with all the rest is city against country. The page says so with the numbers, and lets you hold size fixed. Once a county is picked, it compares counties of that county's size by default.
-- **You choose how many data centers count:** any, 5 or more, 20 or more. Counties with some but fewer than the bar are left out of both groups.
-- **The middle county, not the average.** Every county counts once.
+- At a glance
+- Do power bills go up?
+- Do they bring jobs?
+- Does housing cost more?
+- Are people better off?
+- Are they in dry or dirty places?
+- Everything
+
+Each row shows the middle county with mapped data centers, the middle county without, and a verdict in words.
+
+- **Same size against same size.** Counties with data centers are mostly big metro counties. Comparing all of them with all the rest is city against country. So by default each size of county is compared separately, and the sizes are then combined in proportion to how many data center counties each holds. A size with too few counties on either side is left out, and the page says which.
+- **"About the same" has a rule.** A gap under a quarter of the usual spread between counties is called about the same. Anything bigger is named in words: "rose more with data centers", "lower with data centers".
+- **It can be changed.** One state instead of the country, one size, size ignored altogether, or only counties with 5 or 20 data centers.
 - **The open map is incomplete,** so some "without" counties have data centers nobody has mapped. That blurs the two groups toward each other.
 
 ## How a comparison works
@@ -58,7 +70,7 @@ One table puts every measure on one row: the middle county with mapped data cent
 - **Sizes are building footprints,** measured from the map outline. They are not power or water use, which operators rarely publish.
 - **It does not show cause.** The figures show what changed where data centers are and where they are not. Data centers are built where land, power and fiber already are, so those places differed from their neighbours before anything was built.
 - **Survey estimates have margins of error,** wide ones for small counties. They are not shown yet.
-- **Build dates are not on the map,** so there is no "since it was built" view.
+- **Build dates are not on the map.** Fewer than one in a hundred mapped sites carries one, so there is no "since it was built" view.
 
 ## Run it
 

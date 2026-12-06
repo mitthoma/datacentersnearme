@@ -11,6 +11,10 @@ export interface DataCenter {
   areaM2: number;
   state: string | null;
   city: string | null;
+  /** A whole campus mapped as land, with no building mapped inside it. */
+  campus?: boolean;
+  /** Set to 'construction' for a site being built. Absent for one that is running. */
+  status?: string;
 }
 
 interface DataFile {
