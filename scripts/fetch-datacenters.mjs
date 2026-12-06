@@ -127,13 +127,16 @@ export function normalize(elements) {
 
 const MAX_AGE_DAYS = 14;
 
-/** Asks each server in turn and returns the first answer whose map data is recent. A server running on old data is skipped. */
+/**
+ * Asks each server in turn and returns the first answer whose map data is recent. A server running on old data is skipped.
+ * These are free public servers and they are often all busy at once, so the whole list is tried up to three times, a minute apart.
+ */
 async function fetchOsm() {
   let last;
-  for (const server of SERVERS) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let round = 1; round <= 3; round++) {
+    for (const server of SERVERS) {
       try {
-        const res = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: QUERY }), headers: { 'user-agent': 'datacentersnearme (+https://github.com/mitthoma/datacentersnearme)' }, signal: AbortSignal.timeout(330_000) });
+        const res = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: QUERY }), headers: { 'user-agent': 'datacentersnearme (+https://github.com/mitthoma/datacentersnearme)' }, signal: AbortSignal.timeout(240_000) });
         const body = await res.text();
         // A busy server answers with an error page, not data. Say that, not "invalid JSON".
         if (!res.ok || !body.trimStart().startsWith('{')) throw new Error(`answered with an error page, not data (HTTP ${res.status})`);
@@ -146,12 +149,12 @@ async function fetchOsm() {
         return json;
       } catch (err) {
         last = new Error(`${server}: ${err.message}`);
-        console.log(`skipped ${last.message}`);
+        console.log(`round ${round}: skipped ${last.message}`);
       }
-      await new Promise((r) => setTimeout(r, 15_000));
     }
+    if (round < 3) await new Promise((r) => setTimeout(r, 60_000));
   }
-  throw new Error(`None of the ${SERVERS.length} OpenStreetMap query servers gave a usable answer, so nothing was written. Last: ${last.message}`);
+  throw new Error(`None of the ${SERVERS.length} OpenStreetMap query servers gave a usable answer in three tries, so nothing was written. Last: ${last.message}`);
 }
 
 if (import.meta.main) {
