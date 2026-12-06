@@ -1,9 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import Compare from './Compare';
+import Controls from './Controls';
+import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
+import { change, format, formatAxis, formatChange, groupOf, quintiles, type MeasuresFile } from '@/lib/compare';
+import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { within } from '@/lib/near';
+import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
 
 type Row = readonly [lat: number, lon: number, name: string | null, operator: string | null, areaM2: number, id: string];
 
@@ -11,6 +17,8 @@ interface Origin {
   lat: number;
   lon: number;
   label: string;
+  /** The county the address lookup named. Missing for "use my location", where the outline on the map decides. */
+  county: string | null;
 }
 
 const RADII = [10, 25, 50];
@@ -32,29 +40,119 @@ function square(lat: number, lon: number, areaM2: number): number[][][] {
   return [[[lon - dLon, lat - dLat], [lon + dLon, lat - dLat], [lon + dLon, lat + dLat], [lon - dLon, lat + dLat], [lon - dLon, lat - dLat]]];
 }
 
-function ring(origin: Origin, radiusMiles: number): number[][] {
+function ring(origin: { lat: number; lon: number }, radiusMiles: number, steps = 96): number[][] {
   const points: number[][] = [];
   const dLat = radiusMiles / 69.05;
   const dLon = dLat / Math.cos((origin.lat * Math.PI) / 180);
-  for (let i = 0; i <= 96; i++) {
-    const a = (i / 96) * Math.PI * 2;
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
     points.push([origin.lon + Math.cos(a) * dLon, origin.lat + Math.sin(a) * dLat]);
   }
   return points;
 }
 
-export default function Explorer({ rows }: { rows: readonly Row[] }) {
+const withHome = (view: View, fips: string): View => (view.home === fips ? view : { ...view, home: fips, vs: view.vs.map((v) => (v === fips ? null : v)) });
+
+export default function Explorer({ rows, mapped }: { rows: readonly Row[]; mapped: Record<string, number> }) {
   const places = useMemo(() => rows.map(([lat, lon, name, operator, areaM2, id]) => ({ lat, lon, name, operator, areaM2, id })), [rows]);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const marker = useRef<maplibregl.Marker | null>(null);
   const [ready, setReady] = useState(false);
+  const [layered, setLayered] = useState(false);
   const [query, setQuery] = useState('');
   const [radius, setRadius] = useState(25);
   const [origin, setOrigin] = useState<Origin | null>(null);
   const [status, setStatus] = useState<'idle' | 'busy' | string>('idle');
 
+  const [file, setFile] = useState<MeasuresFile | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [shapes, setShapes] = useState<CountyShape[] | null>(null);
+  const [geo, setGeo] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [view, setView] = useState<View>(DEFAULT_VIEW);
+  const [started, setStarted] = useState(false);
+  const [hover, setHover] = useState<string | null>(null);
+
+  const patch = useCallback(
+    (change: Partial<View>) =>
+      setView((v) => {
+        const next = { ...v, ...change };
+        // A county is never compared with itself.
+        return change.home ? { ...next, vs: next.vs.map((x) => (x === change.home ? null : x)) } : next;
+      }),
+    [],
+  );
   const found = useMemo(() => (origin ? within(places, origin, radius) : []), [places, origin, radius]);
+
+  // The county figures and outlines are large, so they load after the page is on screen.
+  useEffect(() => {
+    let live = true;
+    fetch('/measures.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('not ok'))))
+      .then((f: MeasuresFile) => live && setFile(f))
+      .catch(() => live && setFailed(true));
+    Promise.all([import('topojson-client'), import('us-atlas/counties-10m.json')])
+      .then(([topojson, topology]) => {
+        const topo = topology.default as unknown as Parameters<typeof topojson.feature>[0];
+        const collection = topojson.feature(topo, topo.objects.counties) as unknown as GeoJSON.FeatureCollection;
+        for (const f of collection.features) f.properties = { fips: String(f.id).padStart(5, '0'), name: f.properties?.name ?? '' };
+        if (!live) return;
+        setShapes(toShapes(collection.features as Parameters<typeof toShapes>[0]));
+        setGeo(collection);
+      })
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // A comparison lives in the address bar, so a link opens exactly what its sender saw.
+  useEffect(() => {
+    setView(fromQuery(window.location.search));
+    setStarted(true);
+  }, []);
+  useEffect(() => {
+    if (!started) return;
+    const q = toQuery(view);
+    window.history.replaceState(null, '', q ? `?${q}` : window.location.pathname);
+  }, [view, started]);
+
+  const years = useMemo(() => file?.years ?? [], [file]);
+  const toIdx = years.length - 1;
+  const latest = years[toIdx];
+  const fromIdx = useMemo(() => {
+    const wanted = years.indexOf(view.from ?? latest - 10);
+    return wanted >= 0 && latest - years[wanted] >= 5 ? wanted : Math.max(0, years.indexOf(latest - 10));
+  }, [years, view.from, latest]);
+  const measure = file?.measures.find((m) => m.id === view.measure) ?? file?.measures[0];
+
+  /** The figure the map is shaded by, for one county: the latest value, or its change since the chosen year. */
+  const figure = useCallback(
+    (fips: string): number | null => {
+      const values = measure ? file?.places[fips]?.v[measure.id] : undefined;
+      if (!values || !measure) return null;
+      return view.mode === 'actual' ? (values[toIdx] ?? null) : change(values, fromIdx, toIdx, measure.unit);
+    },
+    [file, measure, view.mode, fromIdx, toIdx],
+  );
+  const say = useCallback((v: number | null) => (!measure ? '' : view.mode === 'actual' ? format(v, measure.unit) : formatChange(v, measure.unit)), [measure, view.mode]);
+
+  const heat = useMemo(() => {
+    if (!file || !shapes || !measure) return null;
+    const values: Array<[string, number]> = [];
+    for (const s of shapes) {
+      const v = figure(s.fips);
+      if (v !== null) values.push([s.fips, v]);
+    }
+    const cuts = quintiles(values.map(([, v]) => v));
+    const groups: string[][] = [[], [], [], [], []];
+    for (const [fips, v] of values) groups[groupOf(v, cuts)].push(fips);
+    return { cuts, groups };
+  }, [file, shapes, measure, figure]);
+
+  // What a click on the map needs to know, kept current without rebuilding the map.
+  const current = useRef({ view, file, measure, figure, say, mapped, patch, latest, fromYear: years[fromIdx] });
+  current.current = { view, file, measure, figure, say, mapped, patch, latest, fromYear: years[fromIdx] };
 
   useEffect(() => {
     if (!box.current) return;
@@ -65,7 +163,7 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
       m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: square(p.lat, p.lon, p.areaM2) } })) } });
       m.addSource('ring', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       m.addLayer({ id: 'ring', type: 'line', source: 'ring', paint: { 'line-color': '#ece8e1', 'line-width': 1.2, 'line-dasharray': [2, 3], 'line-opacity': 0.7 } });
-      m.addLayer({ id: 'points', type: 'circle', source: 'points', maxzoom: 10.5, paint: { 'circle-color': '#c9beff', 'circle-opacity': 0.85, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 1.6, 7, 3.2, 10, 5], 'circle-stroke-color': '#08080a', 'circle-stroke-width': 0.6 } });
+      m.addLayer({ id: 'points', type: 'circle', source: 'points', maxzoom: 10.5, paint: { 'circle-color': '#c9beff', 'circle-opacity': 0.9, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 1.6, 7, 3.2, 10, 5], 'circle-stroke-color': '#08080a', 'circle-stroke-width': 0.6 } });
       m.addLayer({ id: 'columns', type: 'fill-extrusion', source: 'columns', minzoom: 9.5, paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 60, '#a4ebff', 400, '#c9beff', 900, '#ffd6e9'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.86 } });
       for (const layer of ['points', 'columns']) {
         m.on('click', layer, (e) => {
@@ -89,8 +187,98 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
       setReady(true);
     });
     map.current = m;
-    return () => m.remove();
+    return () => {
+      m.remove();
+      map.current = null;
+      setReady(false);
+      setLayered(false);
+    };
   }, [places]);
+
+  // County outlines go under the map's own labels, so place names stay readable over the shading.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready || !geo || m.getSource('counties')) return;
+    const underLabels = m.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+    m.addSource('counties', { type: 'geojson', data: geo });
+    m.addLayer({ id: 'heat', type: 'fill', source: 'counties', paint: { 'fill-color': NO_DATA_COLOR, 'fill-opacity': 0 } }, underLabels);
+    m.addLayer({ id: 'county-lines', type: 'line', source: 'counties', paint: { 'line-color': '#08080a', 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.2, 8, 1], 'line-opacity': 0 } }, underLabels);
+    m.addLayer({ id: 'vs-lines', type: 'line', source: 'counties', filter: ['==', ['get', 'fips'], ''], paint: { 'line-color': '#ffffff', 'line-width': 2.2 } }, 'ring');
+    m.addLayer({ id: 'home-line', type: 'line', source: 'counties', filter: ['==', ['get', 'fips'], ''], paint: { 'line-color': HOME_COLOR, 'line-width': 2.6 } }, 'ring');
+
+    m.on('mousemove', 'heat', (e) => setHover((e.features?.[0]?.properties?.fips as string | undefined) ?? null));
+    m.on('mouseleave', 'heat', () => setHover(null));
+    m.on('click', 'heat', (e) => {
+      // A click that lands on a data center belongs to the data center.
+      if (m.queryRenderedFeatures(e.point, { layers: ['points', 'columns'] }).length) return;
+      const props = e.features?.[0]?.properties as { fips?: string; name?: string } | undefined;
+      const now = current.current;
+      if (!props?.fips || !now.file || !now.measure) return;
+      const fips = props.fips;
+      const place = now.file.places[fips];
+      const node = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = place?.n ?? props.name ?? 'County';
+      const value = document.createElement('span');
+      value.textContent = place ? `${now.measure.label}, ${now.view.mode === 'actual' ? now.latest : `${now.fromYear} to ${now.latest}`}: ${now.say(now.figure(fips))}` : 'No Census figures under this county.';
+      const count = document.createElement('span');
+      const n = now.mapped[fips] ?? 0;
+      count.textContent = n ? `${n} mapped data center${n === 1 ? '' : 's'}` : 'No mapped data centers';
+      node.append(title, value, count);
+      const popup = new maplibregl.Popup({ closeButton: false, maxWidth: '280px' }).setLngLat(e.lngLat).setDOMContent(node);
+      const action = (text: string, run: () => void) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.addEventListener('click', () => {
+          run();
+          popup.remove();
+        });
+        node.append(b);
+      };
+      if (place && fips !== now.view.home) action(now.view.home ? 'Look at this county instead' : 'Compare this county', () => current.current.patch({ home: fips }));
+      const free = now.view.vs.indexOf(null);
+      if (place && now.view.home && fips !== now.view.home && !now.view.vs.includes(fips) && free >= 0) {
+        action('Add it to the comparison', () => {
+          const latestView = current.current.view;
+          const slot = latestView.vs.indexOf(null);
+          if (slot >= 0 && !latestView.vs.includes(fips)) current.current.patch({ vs: latestView.vs.map((v, i) => (i === slot ? fips : v)) });
+        });
+      }
+      popup.addTo(m);
+    });
+    setLayered(true);
+  }, [ready, geo]);
+
+  // Shade every county by the chosen measure. Five groups of equal size, one hue, lighter means more.
+  const shaded = Boolean(layered && heat && view.heat);
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !layered) return;
+    if (shaded && heat) {
+      const colors: unknown[] = ['match', ['get', 'fips']];
+      heat.groups.forEach((group, i) => group.length && colors.push(group, HEAT_COLORS[i]));
+      colors.push(NO_DATA_COLOR);
+      m.setPaintProperty('heat', 'fill-color', colors.length > 3 ? colors : NO_DATA_COLOR);
+    }
+    // Strong from far away, where the pattern is the point. Faint up close, where streets and names matter more.
+    m.setPaintProperty('heat', 'fill-opacity', shaded ? ['interpolate', ['linear'], ['zoom'], 5, 0.8, 8, 0.5, 11, 0.22] : 0);
+    m.setPaintProperty('county-lines', 'line-opacity', shaded ? 0.7 : 0);
+    // On a shaded map the data centers switch to dark dots with a pale ring, so they read against every shade.
+    m.setPaintProperty('points', 'circle-color', shaded ? '#08080a' : '#c9beff');
+    m.setPaintProperty('points', 'circle-stroke-color', shaded ? '#ece8e1' : '#08080a');
+    m.setPaintProperty('points', 'circle-stroke-width', shaded ? 1 : 0.6);
+  }, [layered, shaded, heat]);
+
+  // Outline the county being looked at, and each county it is compared with in its chart colour.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !layered) return;
+    m.setFilter('home-line', ['==', ['get', 'fips'], view.home ?? '']);
+    const pairs = view.vs.flatMap((fips, slot) => (fips ? [fips, SERIES_COLORS[slot]] : []));
+    m.setFilter('vs-lines', ['in', ['get', 'fips'], ['literal', view.vs.filter(Boolean)]]);
+    m.setPaintProperty('vs-lines', 'line-color', pairs.length ? ['match', ['get', 'fips'], ...pairs, '#ffffff'] : '#ffffff');
+  }, [layered, view.home, view.vs]);
 
   useEffect(() => {
     const m = map.current;
@@ -102,6 +290,32 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
     m.flyTo({ center: [origin.lon, origin.lat], zoom: radius <= 10 ? 10.2 : radius <= 25 ? 9 : 8, pitch: 55, duration: reduce ? 0 : 2200 });
   }, [origin, radius, ready]);
 
+  // A searched address picks its county.
+  const originCounty = useMemo(() => (origin ? (origin.county ?? (shapes ? (countyAt(shapes, origin.lat, origin.lon)?.fips ?? null) : null)) : null), [origin, shapes]);
+  useEffect(() => {
+    if (originCounty) setView((v) => withHome(v, originCounty));
+  }, [originCounty]);
+
+  // A county picked any other way (by name, from a link, on the map) is brought into view.
+  useEffect(() => {
+    const m = map.current;
+    const shape = view.home && shapes ? shapes.find((s) => s.fips === view.home) : null;
+    if (!m || !ready || !shape || view.home === originCounty) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    m.fitBounds([[shape.box[0], shape.box[1]], [shape.box[2], shape.box[3]]], { padding: 90, maxZoom: 9, pitch: 30, duration: reduce ? 0 : 1600 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.home, shapes, ready]);
+
+  const nearby = useMemo(() => {
+    if (!origin || !shapes) return [];
+    const seen = new Set<string>();
+    for (const [lon, lat] of [[origin.lon, origin.lat], ...ring(origin, radius, 16), ...ring(origin, radius / 2, 8)]) {
+      const county = countyAt(shapes, lat, lon);
+      if (county) seen.add(county.fips);
+    }
+    return [...seen];
+  }, [origin, radius, shapes]);
+
   async function search(e: React.FormEvent) {
     e.preventDefault();
     if (query.trim().length < 5 || status === 'busy') return;
@@ -110,7 +324,7 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
       const res = await fetch(`/api/geocode?q=${encodeURIComponent(query.trim())}`, { cache: 'no-store' });
       const body = await res.json().catch(() => null);
       if (res.ok && typeof body?.lat === 'number') {
-        setOrigin({ lat: body.lat, lon: body.lon, label: body.address });
+        setOrigin({ lat: body.lat, lon: body.lon, label: body.address, county: typeof body.county === 'string' ? body.county : null });
         setStatus('idle');
       } else if (res.status === 404) setStatus('That address was not found. Try a full street address with city and state.');
       else if (res.status === 429) setStatus('Too many lookups at once. Try again in a minute.');
@@ -125,7 +339,7 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
     setStatus('busy');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setOrigin({ lat: pos.coords.latitude, lon: pos.coords.longitude, label: 'your location' });
+        setOrigin({ lat: pos.coords.latitude, lon: pos.coords.longitude, label: 'your location', county: null });
         setStatus('idle');
       },
       () => setStatus('Location was not shared. Type an address instead.'),
@@ -133,8 +347,13 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
     );
   }
 
+  const homePlace = view.home ? file?.places[view.home] : undefined;
+  const stateKey = view.home?.slice(0, 2) ?? '';
+  const hoverPlace = hover ? file?.places[hover] : undefined;
+  const cut = (v: number) => (!measure ? '' : view.mode === 'actual' ? formatAxis(v, measure.unit) : formatChange(v, measure.unit).replace(/\.0(?=%| pts)/, ''));
+
   return (
-    <section className="explore" aria-label="Find data centers near an address">
+    <section className="explore" aria-label="Find data centers near an address and compare the county">
       <form className="find" onSubmit={search}>
         <label className="sr" htmlFor="address">U.S. street address</label>
         <input id="address" className="find-input" type="text" autoComplete="street-address" placeholder="123 Main St, Nashville, TN" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
@@ -149,9 +368,45 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
       </form>
       <p className="find-status" aria-live="polite">{status !== 'idle' && status !== 'busy' ? status : ''}</p>
 
+      {file ? <Controls file={file} view={view} fromYear={years[fromIdx]} withShade onView={patch} /> : null}
+
       <div className="stage">
-        <div ref={box} className="map" role="application" aria-label="Map of mapped data centers in the United States. The same results are listed after the map." />
+        <div className="map-wrap">
+          <div ref={box} className="map" role="application" aria-label="Map of mapped data centers in the United States, with counties shaded by the chosen measure. The same figures are in the comparison after the map." />
+          {shaded && heat && measure ? (
+            <div className="legend">
+              <p className="legend-title">
+                {measure.label}, {view.mode === 'actual' ? latest : `change ${years[fromIdx]} to ${latest}`}
+              </p>
+              <div className="legend-scale" aria-hidden="true">
+                {HEAT_COLORS.map((color, i) => (
+                  <span key={color} style={{ background: color }}>{i < heat.cuts.length ? <i>{cut(heat.cuts[i])}</i> : null}</span>
+                ))}
+              </div>
+              <p className="legend-note">Each shade holds a fifth of U.S. counties. Lighter is higher. Dots are data centers.</p>
+              <p className="legend-hover" aria-live="off">{hover ? `${hoverPlace?.n ?? 'This county'}: ${hoverPlace ? say(figure(hover)) : 'no data'}` : 'Point at a county to read it. Click one to compare it.'}</p>
+            </div>
+          ) : null}
+        </div>
         <div className="results" aria-live="polite">
+          {homePlace && measure && view.home ? (
+            <div className="glance">
+              <p className="glance-name">{homePlace.n}</p>
+              <p className="glance-measure">{measure.label}</p>
+              <p className="glance-value">{format(homePlace.v[measure.id]?.[toIdx], measure.unit)}</p>
+              <dl>
+                {[[view.home, 'This county'], [stateKey, file?.places[stateKey]?.n], ['US', 'United States']].map(([key, name]) =>
+                  key && name && file?.places[key] ? (
+                    <div key={key}>
+                      <dt>{name}</dt>
+                      <dd>{formatChange(change(file.places[key].v[measure.id], fromIdx, toIdx, measure.unit), measure.unit)}</dd>
+                    </div>
+                  ) : null,
+                )}
+              </dl>
+              <p className="glance-foot">Change from {years[fromIdx]} to {latest}. <a href="#compare">Full comparison</a></p>
+            </div>
+          ) : null}
           {origin ? (
             <>
               <p className="results-count">
@@ -170,11 +425,17 @@ export default function Explorer({ rows }: { rows: readonly Row[] }) {
               </ol>
               {found.length > 40 ? <p className="fine">Showing the nearest 40 of {found.length}.</p> : null}
             </>
-          ) : (
-            <p className="results-empty">Enter an address to list what is around it. Or drag the map and click any point.</p>
+          ) : homePlace ? null : (
+            <p className="results-empty">Enter an address to list what is around it. Or click a county on the map to see how it compares.</p>
           )}
         </div>
       </div>
+
+      {file ? (
+        <Compare file={file} mapped={mapped} view={view} fromIdx={fromIdx} nearby={nearby} radius={radius} onView={patch} onReplace={setView} />
+      ) : (
+        <p className="compare-wait" role="status">{failed ? 'The county figures did not load. Reload the page to try again.' : 'Loading county figures.'}</p>
+      )}
     </section>
   );
 }
