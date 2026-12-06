@@ -11,6 +11,8 @@ export function mappedByCounty(): Record<string, number> {
   const shapes = toShapes((feature(topo, topo.objects.counties) as unknown as { features: Parameters<typeof toShapes>[0] }).features);
   const counts: Record<string, number> = {};
   for (const d of datacenters) {
+    // A county counts as having a data center only once one is running.
+    if (d.status === 'construction') continue;
     const county = countyAt(shapes, d.lat, d.lon);
     if (county) counts[county.fips] = (counts[county.fips] ?? 0) + 1;
   }

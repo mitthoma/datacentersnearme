@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bandOf, byTopic, change, format, formatAxis, formatChange, formatGap, groupOf, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, summarize, type MeasuresFile } from './compare.ts';
+import { bandOf, byTopic, change, compareGroups, format, formatAxis, formatChange, formatGap, groupOf, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';
 
@@ -45,13 +45,13 @@ test('quintiles, groups and formatting', () => {
 });
 
 test('a saved view survives the trip through a link, and a hand-edited link cannot smuggle anything in', () => {
-  const view = { home: '47037', vs: ['47149', null, '47093', null], measure: 'electricity', from: 2014, mode: 'actual' as const, heat: false, group: { scope: '47', size: 2 as const, min: 5 } };
-  assert.equal(toQuery(view), 'county=47037&vs=47149%2C47093&measure=electricity&from=2014&show=actual&shade=off&in=47&size=2&min=5');
+  const view = { home: '47037', vs: ['47149', null, '47093', null], measure: 'electricity', from: 2014, mode: 'actual' as const, heat: false, preset: 'power', group: { scope: '47', size: 2 as const, min: 5 } };
+  assert.equal(toQuery(view), 'county=47037&vs=47149%2C47093&measure=electricity&from=2014&show=actual&shade=off&in=47&q=power&size=2&min=5');
   assert.deepEqual(fromQuery(toQuery(view)), { ...view, vs: ['47149', '47093', null, null] });
   assert.equal(toQuery(DEFAULT_VIEW), '');
   assert.deepEqual(fromQuery(''), DEFAULT_VIEW);
   assert.equal(fromQuery('size=all').group.size, 'all');
-  const odd = fromQuery('county=<script>&vs=47037,47037,abc,1,47001,47002,47003,47004,47005&measure=__proto__&from=9e9&show=x&in=TN&size=9&min=3');
+  const odd = fromQuery('county=<script>&vs=47037,47037,abc,1,47001,47002,47003,47004,47005&measure=__proto__&from=9e9&show=x&in=TN&size=9&min=3&q=<b>');
   assert.deepEqual(odd, { ...DEFAULT_VIEW, vs: ['47037', '47001', '47002', '47003'] });
   assert.deepEqual(fromQuery('county=47037&vs=47037,47001').vs, ['47001', null, null, null], 'a county is not compared with itself');
 });
@@ -171,4 +171,53 @@ test('shadeCuts: fifths normally, and a step of its own for a value most places 
   assert.deepEqual(cuts, [1, 3, 5, 7]);
   assert.deepEqual([0, 1, 2, 4, 6, 8].map((v) => groupOf(v, cuts)), [0, 1, 1, 2, 3, 4]);
   assert.deepEqual(shadeCuts([0, 0, 0, 0, 0]), { cuts: [0, 0, 0, 0], floor: null });
+});
+
+test('comparing the two groups: size by size, then combined so both sides have the same mix of sizes', () => {
+  // Two sizes. Among small counties the figure is 10 with and 10 without. Among big ones it is 50 and 50.
+  // Data center counties are mostly big, counties without are mostly small. Taken all together that looks like a gap. Size by size there is none.
+  const small = (n: number, start: number) => Array.from({ length: n }, (_, i) => `1${String(start + i).padStart(4, '0')}`);
+  const big = (n: number, start: number) => Array.from({ length: n }, (_, i) => `2${String(start + i).padStart(4, '0')}`);
+  const strata = [{ withCenters: small(5, 0), without: small(40, 100) }, { withCenters: big(20, 0), without: big(10, 100) }];
+  const figure = (fips: string) => (fips.startsWith('1') ? 10 : 50) + (Number(fips.slice(-1)) % 3) - 1;
+  const matched = compareGroups(strata, figure)!;
+  assert.ok(Math.abs(matched.withValue - matched.withoutValue) < 1.01, `${matched.withValue} vs ${matched.withoutValue}`);
+  assert.equal(matched.nWith, 25);
+  assert.equal(verdictOf(matched), Math.abs(matched.withValue - matched.withoutValue) < 0.25 * matched.spread ? 'same' : 'more');
+  const lumped = compareGroups([{ withCenters: [...small(5, 0), ...big(20, 0)], without: [...small(40, 100), ...big(10, 100)] }], figure)!;
+  assert.ok(lumped.withValue - lumped.withoutValue > 30, 'lumped together, size alone makes a gap');
+  assert.equal(compareGroups([{ withCenters: small(2, 0), without: small(40, 100) }], figure), null, 'too few counties to compare');
+});
+
+test('strataFor: sizes with too few counties on either side are left out of a matched comparison', () => {
+  const places: Record<string, unknown> = { US: { n: 'United States', v: { population: [1] } } };
+  const mapped: Record<string, number> = {};
+  const add = (prefix: string, count: number, population: number, withCenters: number) => {
+    for (let i = 0; i < count; i++) {
+      const fips = `${prefix}${String(i).padStart(3, '0')}`;
+      places[fips] = { n: `${fips}, X`, v: { population: [population] } };
+      if (i < withCenters) mapped[fips] = 1;
+    }
+  };
+  add('10', 30, 20_000, 6); // small: 6 with, 24 without
+  add('20', 14, 100_000, 3); // middling: only 3 with, left out
+  add('30', 12, 2_000_000, 8); // huge: 8 with but only 4 without, left out
+  const file = { years: [2020], measures: [], places } as unknown as MeasuresFile;
+  const matched = strataFor(file, mapped, { scope: 'US', band: 'matched', min: 1 });
+  assert.deepEqual(matched.map((s) => [s.withCenters.length, s.without.length]), [[6, 24]]);
+  assert.deepEqual(strataFor(file, mapped, { scope: 'US', band: null, min: 1 }).map((s) => [s.withCenters.length, s.without.length]), [[17, 39]]);
+});
+
+test('verdicts read the way the figure moved', () => {
+  const c = (withValue: number, withoutValue: number, spread = 10) => ({ withValue, withoutValue, spread, nWith: 50, nWithout: 50 });
+  assert.equal(verdictOf(c(36, 35)), 'same');
+  assert.equal(verdictOf(c(36, 30)), 'more');
+  assert.equal(verdictOf(c(20, 30)), 'less');
+  assert.equal(verdictText('same', 'change', 5), 'About the same');
+  assert.equal(verdictText('more', 'change', 36), 'Rose more with data centers');
+  assert.equal(verdictText('less', 'change', 20), 'Rose less with data centers');
+  assert.equal(verdictText('more', 'change', -2), 'Fell less with data centers');
+  assert.equal(verdictText('less', 'change', -6), 'Fell more with data centers');
+  assert.equal(verdictText('more', 'actual', 40), 'Higher with data centers');
+  assert.equal(verdictText('less', 'actual', 40), 'Lower with data centers');
 });

@@ -9,14 +9,42 @@
 import fs from 'node:fs';
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+// Mappers tag data centers several ways. Buildings and equipment rooms carry
+// one of the first three. Whole campuses are usually drawn as industrial land
+// tagged industrial=data_centre. Sites being built carry construction=data_center.
 const QUERY = `[out:json][timeout:300];
 area["ISO3166-1"="US"][admin_level=2]->.us;
 (
   nwr["telecom"="data_center"](area.us);
   nwr["building"="data_center"](area.us);
   nwr["man_made"="data_center"](area.us);
+  nwr["industrial"="data_centre"](area.us);
+  nwr["industrial"="data_center"](area.us);
+  nwr["construction"="data_center"](area.us);
+  nwr["construction"="data_centre"](area.us);
 );
 out geom;`;
+
+const DATA_CENTER = /^data_cent(er|re)$/;
+
+/** What a mapped element is: a building or room, a whole campus drawn as land, or a site being built. */
+export function kindOf(tags) {
+  if (DATA_CENTER.test(tags.construction ?? '') || tags.building === 'construction' || tags.landuse === 'construction') return 'construction';
+  if (DATA_CENTER.test(tags.building ?? '') || DATA_CENTER.test(tags.telecom ?? '') || DATA_CENTER.test(tags.man_made ?? '')) return 'building';
+  return DATA_CENTER.test(tags.industrial ?? '') ? 'campus' : 'building';
+}
+
+/** Is the point inside the ring of {lat, lon} points? */
+export function inside(ring, point) {
+  if (!ring || ring.length < 3) return false;
+  let within = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i];
+    const b = ring[j];
+    if (a.lat > point.lat !== b.lat > point.lat && point.lon < ((b.lon - a.lon) * (point.lat - a.lat)) / (b.lat - a.lat) + a.lon) within = !within;
+  }
+  return within;
+}
 
 /** Area of a ring of {lat, lon} points in square metres. Good to a percent or so at building scale. */
 export function ringArea(ring) {
@@ -40,9 +68,18 @@ export function distance(a, b) {
   return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
 }
 
-/** One record per mapped facility. A bare point that sits within 150 m of a mapped building is the same place, so it is dropped. */
+/**
+ * One record per mapped facility.
+ *
+ * - A bare point within 150 m of a mapped building is the same place, so it is dropped.
+ * - A campus outline that already has mapped buildings inside it is not counted again.
+ *   Its name and operator are passed on to buildings inside that have none.
+ * - A campus outline with nothing mapped inside is kept as one record, marked as a campus.
+ *   Its size is left at zero: the outline is land, not a building.
+ * - A site being built is kept and marked, so it can be shown without being counted as running.
+ */
 export function normalize(elements) {
-  const records = elements
+  const found = elements
     .map((e) => {
       const t = e.tags ?? {};
       // A way carries its outline. A relation carries one outline per member; the first outer one is used.
@@ -53,33 +90,53 @@ export function normalize(elements) {
       const lat = at?.lat;
       const lon = at?.lon;
       if (typeof lat !== 'number' || typeof lon !== 'number') return null;
-      const area = e.type === 'node' ? 0 : Math.round(ringArea(outer));
-      return {
+      const kind = kindOf(t);
+      const record = {
         id: `${e.type}/${e.id}`,
         lat: Number(lat.toFixed(5)),
         lon: Number(lon.toFixed(5)),
         name: t.name ?? null,
         operator: t.operator ?? t.owner ?? null,
-        areaM2: area,
+        areaM2: e.type === 'node' || kind !== 'building' ? 0 : Math.round(ringArea(outer)),
         state: t['addr:state'] ?? null,
         city: t['addr:city'] ?? null,
       };
+      if (kind === 'campus') record.campus = true;
+      if (kind === 'construction') record.status = 'construction';
+      return { record, kind, outer };
     })
     .filter(Boolean);
-  const shapes = records.filter((r) => r.areaM2 > 0);
-  const kept = records.filter((r) => r.areaM2 > 0 || !shapes.some((s) => distance(r, s) < 150));
+
+  const running = found.filter((f) => f.kind === 'building').map((f) => f.record);
+  const shapes = running.filter((r) => r.areaM2 > 0);
+  const kept = running.filter((r) => r.areaM2 > 0 || !shapes.some((s) => distance(r, s) < 150));
+  for (const campus of found.filter((f) => f.kind === 'campus')) {
+    const within = kept.filter((r) => !r.campus && inside(campus.outer, r));
+    if (within.length === 0) {
+      kept.push(campus.record);
+      continue;
+    }
+    for (const r of within) {
+      r.name ??= campus.record.name;
+      r.operator ??= campus.record.operator;
+    }
+  }
+  kept.push(...found.filter((f) => f.kind === 'construction').map((f) => f.record));
   return kept.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 const MAX_AGE_DAYS = 14;
 
-/** Asks each server in turn and returns the first answer whose map data is recent. A server running on old data is skipped. */
+/**
+ * Asks each server in turn and returns the first answer whose map data is recent. A server running on old data is skipped.
+ * These are free public servers and they are often all busy at once, so the whole list is tried up to three times, a minute apart.
+ */
 async function fetchOsm() {
   let last;
-  for (const server of SERVERS) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let round = 1; round <= 3; round++) {
+    for (const server of SERVERS) {
       try {
-        const res = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: QUERY }), headers: { 'user-agent': 'datacentersnearme (+https://github.com/mitthoma/datacentersnearme)' }, signal: AbortSignal.timeout(330_000) });
+        const res = await fetch(server, { method: 'POST', body: new URLSearchParams({ data: QUERY }), headers: { 'user-agent': 'datacentersnearme (+https://github.com/mitthoma/datacentersnearme)' }, signal: AbortSignal.timeout(240_000) });
         const body = await res.text();
         // A busy server answers with an error page, not data. Say that, not "invalid JSON".
         if (!res.ok || !body.trimStart().startsWith('{')) throw new Error(`answered with an error page, not data (HTTP ${res.status})`);
@@ -92,24 +149,26 @@ async function fetchOsm() {
         return json;
       } catch (err) {
         last = new Error(`${server}: ${err.message}`);
-        console.log(`skipped ${last.message}`);
+        console.log(`round ${round}: skipped ${last.message}`);
       }
-      await new Promise((r) => setTimeout(r, 15_000));
     }
+    if (round < 3) await new Promise((r) => setTimeout(r, 60_000));
   }
-  throw new Error(`None of the ${SERVERS.length} OpenStreetMap query servers gave a usable answer, so nothing was written. Last: ${last.message}`);
+  throw new Error(`None of the ${SERVERS.length} OpenStreetMap query servers gave a usable answer in three tries, so nothing was written. Last: ${last.message}`);
 }
 
 if (import.meta.main) {
   const osm = await fetchOsm();
   const records = normalize(osm.elements);
-  const out = { source: 'OpenStreetMap contributors, Open Database License', osmDataAsOf: osm.osm3s?.timestamp_osm_base ?? null, fetchedAt: new Date().toISOString(), count: records.length, datacenters: records };
+  const out = { source: 'OpenStreetMap contributors, Open Database License', osmDataAsOf: osm.osm3s?.timestamp_osm_base ?? null, fetchedAt: new Date().toISOString(), count: records.filter((r) => r.status !== 'construction').length, datacenters: records };
   const named = records.filter((r) => r.name || r.operator).length;
   const byOperator = Object.entries(records.reduce((m, r) => ((m[r.operator ?? '(none)'] = (m[r.operator ?? '(none)'] ?? 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 15);
   console.log(`raw elements: ${osm.elements.length}`);
   console.log(`facilities after merging points into buildings: ${records.length}`);
   console.log(`with a name or operator: ${named}`);
   console.log(`with a mapped footprint: ${records.filter((r) => r.areaM2 > 0).length}`);
+  console.log(`campuses with no building mapped inside: ${records.filter((r) => r.campus).length}`);
+  console.log(`being built: ${records.filter((r) => r.status === 'construction').length}`);
   console.log(`OpenStreetMap data as of: ${out.osmDataAsOf}`);
   console.log('most common operators:', byOperator.map(([k, v]) => `${k} ${v}`).join(' | '));
   if (!process.argv.includes('--dry')) {

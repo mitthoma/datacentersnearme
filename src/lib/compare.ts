@@ -326,3 +326,81 @@ export function summarize(values: Array<number | null>): Summary | null {
   };
   return { n: sorted.length, p10: at(0.1), q1: at(0.25), median: at(0.5), q3: at(0.75), p90: at(0.9) };
 }
+
+/** One like-for-like slice of counties: those with data centers and those without, of one size. */
+export interface Stratum {
+  withCenters: string[];
+  without: string[];
+}
+
+/**
+ * The slices a comparison is made over. With `band` set to 'matched', counties
+ * are compared size by size, so that a big metro county is only ever set
+ * against other big metro counties. A size with too few counties on either
+ * side is left out. Otherwise there is one slice: every size, or one size.
+ */
+export function strataFor(file: MeasuresFile, mapped: Record<string, number>, choice: { scope: string; band: 'matched' | number | null; min: number }): Stratum[] {
+  if (choice.band !== 'matched') {
+    const { withCenters, without } = splitCounties(file, mapped, { scope: choice.scope, band: choice.band, min: choice.min });
+    return [{ withCenters, without }];
+  }
+  return SIZE_BANDS.map((_, band) => splitCounties(file, mapped, { scope: choice.scope, band, min: choice.min }))
+    .filter((s) => s.withCenters.length >= 5 && s.without.length >= 10)
+    .map(({ withCenters, without }) => ({ withCenters, without }));
+}
+
+export interface Comparison {
+  /** The middle county with data centers, and the middle county without, each averaged across sizes. */
+  withValue: number;
+  withoutValue: number;
+  /** How far apart ordinary counties without data centers are from each other: the width of their middle half. */
+  spread: number;
+  nWith: number;
+  nWithout: number;
+}
+
+/**
+ * Compares the two groups on one figure. Each slice gives a middle county for
+ * each side. Slices are then combined in proportion to how many data center
+ * counties each holds, so both sides end up with the same mix of sizes.
+ */
+export function compareGroups(strata: Stratum[], figure: (fips: string) => number | null): Comparison | null {
+  let weight = 0;
+  let withSum = 0;
+  let withoutSum = 0;
+  let spreadSum = 0;
+  let nWith = 0;
+  let nWithout = 0;
+  for (const s of strata) {
+    const a = summarize(s.withCenters.map(figure));
+    const b = summarize(s.without.map(figure));
+    if (!a || !b || a.n < 5 || b.n < 5) continue;
+    weight += a.n;
+    withSum += a.median * a.n;
+    withoutSum += b.median * a.n;
+    spreadSum += (b.q3 - b.q1) * a.n;
+    nWith += a.n;
+    nWithout += b.n;
+  }
+  return weight === 0 ? null : { withValue: withSum / weight, withoutValue: withoutSum / weight, spread: spreadSum / weight, nWith, nWithout };
+}
+
+export type Verdict = 'same' | 'more' | 'less';
+
+/**
+ * Is the gap between the two groups worth remarking on? It is called "about
+ * the same" when it is under a quarter of the ordinary spread between
+ * counties. A blunt rule, on purpose: it can be said in one sentence.
+ */
+export function verdictOf(c: Comparison): Verdict {
+  if (Math.abs(c.withValue - c.withoutValue) < 0.25 * c.spread) return 'same';
+  return c.withValue > c.withoutValue ? 'more' : 'less';
+}
+
+/** The verdict in words. For a change, the words follow which way the figure moved. */
+export function verdictText(verdict: Verdict, mode: 'change' | 'actual', withValue: number): string {
+  if (verdict === 'same') return 'About the same';
+  if (mode === 'actual') return verdict === 'more' ? 'Higher with data centers' : 'Lower with data centers';
+  if (verdict === 'more') return withValue >= 0 ? 'Rose more with data centers' : 'Fell less with data centers';
+  return withValue <= 0 ? 'Fell more with data centers' : 'Rose less with data centers';
+}
