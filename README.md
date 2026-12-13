@@ -85,6 +85,16 @@ pip install openpyxl==3.1.5 xlrd==2.0.2             # for the Python scripts bel
 for s in electricity jobs house_prices output air; do python3 scripts/fetch_$s.py; done
 ```
 
+## How the data stays current
+
+A scheduled job (`.github/workflows/refresh.yml`) fetches the list of data centers every Monday and every source on the 2nd of each month. Before anything is committed, `scripts/refresh-check.mjs` compares each new file with the one in the repo:
+
+- Same figures as before: nothing is committed, so a new fetch time alone never makes a commit.
+- A source that fails, or comes back with noticeably less than last time, keeps its old file. The other sources still go in and the run ends red.
+- The site is built with the new files first. If that fails, nothing is committed.
+
+Each refresh is one commit named `Data: <date>` that says what changed.
+
 ## Credit
 
 Map data © OpenStreetMap contributors, available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1.0/). Base map by OpenFreeMap. County figures from the Census Bureau, the Bureau of Labor Statistics, the Bureau of Economic Analysis, the Federal Housing Finance Agency, the Energy Information Administration, the Environmental Protection Agency and the U.S. Drought Monitor.

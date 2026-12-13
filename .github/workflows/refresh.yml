@@ -1,0 +1,156 @@
+name: Refresh data
+
+# Keeps the site's data current without anyone starting it.
+#
+#   Every Monday:        the list of data centers (OpenStreetMap changes daily).
+#   The 2nd of a month:  everything, including the federal figures, which
+#                        change a few times a year at most.
+#
+# Each source is fetched on its own. scripts/refresh-check.mjs then compares
+# every new file with the committed one and keeps it only if the figures
+# changed and nothing shrank. A source that fails or looks cut short keeps its
+# old file, the others still go in, and the run ends red so it gets noticed.
+# The site is built with the new files before anything is committed.
+#
+# A pull request that touches this file or the check is a dry run: everything
+# is fetched, checked and built, and nothing is committed.
+
+on:
+  schedule:
+    - cron: "23 10 * * 1"
+    - cron: "47 10 2 * *"
+  pull_request:
+    paths:
+      - ".github/workflows/refresh.yml"
+      - "scripts/refresh-check.mjs"
+      - "scripts/refresh-check.test.mjs"
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: What to refresh
+        type: choice
+        default: everything
+        options:
+          - everything
+          - data centers only
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Fetch, check, commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EVERYTHING: ${{ github.event.schedule == '47 10 2 * *' || inputs.scope == 'everything' || github.event_name == 'pull_request' }}
+    steps:
+      # The token is not left in the checkout, so nothing that runs during the
+      # fetches or the build can push. It is handed to the one step that commits.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openpyxl==3.1.5 xlrd==2.0.2
+
+      - name: Test the scripts before trusting them
+        run: |
+          node --test "scripts/*.test.mjs"
+          cd scripts && python3 -m unittest test_scripts.py
+
+      - name: Data centers
+        id: datacenters
+        continue-on-error: true
+        run: node scripts/fetch-datacenters.mjs
+
+      # The Python scripts read county names from the Census file, so it goes first.
+      - name: Census measures
+        id: measures
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: node scripts/fetch-measures.mjs
+        env:
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
+      - name: Electricity
+        id: electricity
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: python3 scripts/fetch_electricity.py
+      - name: Jobs and pay
+        id: jobs
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: python3 scripts/fetch_jobs.py
+      - name: House prices
+        id: house_prices
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: python3 scripts/fetch_house_prices.py
+      - name: Economic output
+        id: output
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: python3 scripts/fetch_output.py
+      - name: Air quality
+        id: air
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: python3 scripts/fetch_air.py
+      - name: Drought
+        id: drought
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: node scripts/fetch-drought.mjs
+
+      - name: Decide which files to keep
+        run: node scripts/refresh-check.mjs
+        env:
+          OUTCOME_DATACENTERS: ${{ steps.datacenters.outcome }}
+          OUTCOME_MEASURES: ${{ steps.measures.outcome }}
+          OUTCOME_ELECTRICITY: ${{ steps.electricity.outcome }}
+          OUTCOME_JOBS: ${{ steps.jobs.outcome }}
+          OUTCOME_HOUSE_PRICES: ${{ steps.house_prices.outcome }}
+          OUTCOME_OUTPUT: ${{ steps.output.outcome }}
+          OUTCOME_AIR: ${{ steps.air.outcome }}
+          OUTCOME_DROUGHT: ${{ steps.drought.outcome }}
+
+      - name: Build the site with the new files
+        run: |
+          if git diff --quiet -- data public; then
+            echo "No file changed. Nothing to build."
+            exit 0
+          fi
+          npm ci
+          npm test
+          npm run build
+
+      - name: Commit what changed
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- data public; then
+            echo "No file changed. Nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data public
+          git commit -F "$RUNNER_TEMP/refresh-message.txt"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
+
+      - name: Report sources that failed or were refused
+        run: |
+          if [ -f "$RUNNER_TEMP/refresh-trouble.txt" ]; then
+            cat "$RUNNER_TEMP/refresh-trouble.txt"
+            exit 1
+          fi
