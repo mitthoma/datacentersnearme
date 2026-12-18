@@ -8,10 +8,11 @@ import MeasureBar from './MeasureBar';
 import Story from './Story';
 import Sources from './Sources';
 import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
-import { change, format, formatAxis, formatChange, groupOf, mergeFiles, periodFor, shadeCuts, type ExtraFile, type MeasuresFile } from '@/lib/compare';
+import { change, format, formatAxis, formatChange, groupOf, periodFor, shadeCuts, type MeasuresFile } from '@/lib/compare';
 import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { within } from '@/lib/near';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
+import { assemble, needed, type Index, type Shard } from '@/lib/shards';
 
 /** One mapped site. `kind` is 0 for a running data center, 1 for a campus mapped as land, 2 for one being built. */
 type Row = readonly [lat: number, lon: number, name: string | null, operator: string | null, areaM2: number, id: string, kind: 0 | 1 | 2];
@@ -25,8 +26,8 @@ interface Origin {
 }
 
 const RADII = [10, 25, 50];
-/** One file per source other than the Census Bureau. Each is written by its own script in scripts/. */
-const OTHER_SOURCES = ['/jobs.json', '/house-prices.json', '/output.json', '/electricity.json', '/drought.json', '/air.json'];
+/** Written by scripts/split-figures.mjs when the site is built: an index, and one file per measure. */
+const FIGURES = '/figures';
 const STYLE = 'https://tiles.openfreemap.org/styles/dark';
 const SQFT_PER_M2 = 10.7639;
 
@@ -105,21 +106,40 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const [origin, setOrigin] = useState<Origin | null>(null);
   const [status, setStatus] = useState<'idle' | 'busy' | string>('idle');
 
-  const [file, setFile] = useState<MeasuresFile | null>(null);
+  // The figures arrive in pieces: an index, then one file per measure the view needs.
+  const [index, setIndex] = useState<Index | null>(null);
+  const [shards, setShards] = useState<readonly Shard[]>([]);
+  const asked = useRef(new Set<string>());
+  const alive = useRef(true);
+  /** Set by the first click, tap or keystroke in the explorer. From then on the rest is fetched ahead of need. */
+  const [engaged, setEngaged] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** A change of view whose figures did not arrive. The last view stays up and this says so. */
+  const [missed, setMissed] = useState(false);
   const [shapes, setShapes] = useState<CountyShape[] | null>(null);
   const [geo, setGeo] = useState<GeoJSON.FeatureCollection | null>(null);
-  const [view, setView] = useState<View>(DEFAULT_VIEW);
+  // What was asked for, and what is on screen. They differ only while the
+  // figures for a new view are on their way: the page keeps showing the last
+  // view it had every figure for, so nothing is drawn from half a set.
+  const [wanted, setView] = useState<View>(DEFAULT_VIEW);
+  const [settled, setSettled] = useState<{ file: MeasuresFile; view: View } | null>(null);
+  const settledNow = useRef(settled);
+  settledNow.current = settled;
+  const view = settled?.view ?? wanted;
+  const file = settled?.file ?? null;
+  const waiting = settled !== null && settled.view !== wanted;
   const [started, setStarted] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
 
   const patch = useCallback(
-    (change: Partial<View>) =>
+    (change: Partial<View>) => {
+      setMissed(false);
       setView((v) => {
         const next = { ...v, ...change };
         // A county is never compared with itself.
         return change.home ? { ...next, vs: next.vs.map((x) => (x === change.home ? null : x)) } : next;
-      }),
+      });
+    },
     [],
   );
   const found = useMemo(() => (origin ? within(places, origin, radius) : []), [places, origin, radius]);
@@ -128,10 +148,8 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   useEffect(() => {
     let live = true;
     const load = (path: string) => fetch(path).then((r) => (r.ok ? r.json() : Promise.reject(new Error('not ok'))));
-    // The Census file is required. The other two sources add measures, and the page still works if one is missing.
-    const extra = (path: string) => load(path).then((f: ExtraFile) => f).catch(() => null);
-    Promise.all([load('/measures.json') as Promise<MeasuresFile>, ...OTHER_SOURCES.map(extra)])
-      .then(([base, ...extras]) => live && setFile(mergeFiles(base, extras.filter((e): e is ExtraFile => e !== null))))
+    load(`${FIGURES}/index.json`)
+      .then((found: Index) => live && setIndex(found))
       .catch(() => live && setFailed(true));
     Promise.all([import('topojson-client'), import('us-atlas/counties-10m.json')])
       .then(([topojson, topology]) => {
@@ -148,6 +166,51 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     };
   }, []);
 
+  // Only the measures the view needs are fetched, until someone starts using the explorer. Then the rest follow.
+  const want = useMemo(
+    () => (index ? (engaged ? index.measures.map((m) => m.id) : needed(wanted, index)) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- needed() reads these three fields of the view and no others
+    [index, engaged, wanted.measure, wanted.preset, wanted.home],
+  );
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    for (const id of want) {
+      if (asked.current.has(id)) continue;
+      asked.current.add(id);
+      fetch(`${FIGURES}/measure/${id}.json`)
+        .then((r) => (r.ok ? (r.json() as Promise<Shard>) : Promise.reject(new Error('not ok'))))
+        .then((shard) => alive.current && setShards((have) => [...have, shard]))
+        .catch(() => {
+          asked.current.delete(id);
+          if (!alive.current) return;
+          // Before anything is on screen there is nothing to fall back to. After, go back to the view that was complete.
+          const last = settledNow.current;
+          if (!last) return setFailed(true);
+          setMissed(true);
+          setView(last.view);
+        });
+    }
+  }, [want]);
+
+  const have = useMemo(() => new Set(shards.map((s) => s.id)), [shards]);
+  const whole = useMemo(() => (index ? assemble(index, shards) : null), [index, shards]);
+  const complete = index !== null && needed(wanted, index).every((id) => have.has(id));
+  useEffect(() => {
+    if (!whole || !complete) return;
+    setSettled((now) => {
+      if (now && now.view === wanted) {
+        // Same view, more figures arriving behind it. Swap them in once, when the last one lands, so the map is not redrawn per file.
+        if (now.file === whole || asked.current.size !== have.size) return now;
+      }
+      return { file: whole, view: wanted };
+    });
+  }, [whole, complete, wanted, have]);
+
   // A comparison lives in the address bar, so a link opens exactly what its sender saw.
   useEffect(() => {
     setView(fromQuery(window.location.search));
@@ -155,9 +218,9 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   }, []);
   useEffect(() => {
     if (!started) return;
-    const q = toQuery(view);
+    const q = toQuery(wanted);
     window.history.replaceState(null, '', q ? `?${q}` : window.location.pathname);
-  }, [view, started]);
+  }, [wanted, started]);
 
   const years = useMemo(() => file?.years ?? [], [file]);
   const measure = file?.measures.find((m) => m.id === view.measure) ?? file?.measures[0];
@@ -410,7 +473,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const cut = (v: number) => (!measure ? '' : view.mode === 'actual' ? formatAxis(v, measure.unit) : formatChange(v, measure.unit).replace(/\.0(?=%| pts)/, ''));
 
   return (
-    <section className="explore" aria-label="Find data centers near an address and compare the county">
+    <section className="explore" aria-label="Find data centers near an address and compare the county" onPointerDownCapture={() => setEngaged(true)} onKeyDownCapture={() => setEngaged(true)}>
       <form className="find" onSubmit={search}>
         <label className="sr" htmlFor="address">U.S. street address</label>
         <input id="address" className="find-input" type="text" autoComplete="street-address" placeholder="123 Main St, Nashville, TN" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
@@ -497,12 +560,13 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
         </div>
       </div>
 
+      {missed ? <p className="figures-missed" role="status">Those figures did not load, so the last view is still showing. Try again, or reload the page.</p> : null}
       {file ? (
-        <>
+        <div className="figures" aria-busy={waiting}>
           <Story file={file} mapped={mapped} view={view} onView={patch} />
           <Compare file={file} mapped={mapped} view={view} nearby={nearby} radius={radius} onView={patch} onReplace={setView} />
           <Sources file={file} mapDataAsOf={mapDataAsOf} />
-        </>
+        </div>
       ) : (
         <p className="compare-wait" role="status">{failed ? 'The county figures did not load. Reload the page to try again.' : 'Loading county figures.'}</p>
       )}

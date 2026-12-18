@@ -31,6 +31,8 @@ Each script's opening comment says how its figures are worked out and what they 
 
 County outlines are the Census Bureau's cartographic boundaries, by way of the `us-atlas` package.
 
+**The page does not download all of it.** When the site is built, `scripts/split-figures.mjs` folds the source files together and writes an index and one file per measure to `public/figures/`. A first visit loads the index and the six measures the opening view draws. The rest are fetched at the first click, tap or keystroke in the explorer, or when a link asks for a county. The split files are rebuilt from the committed ones on every build and are not committed themselves.
+
 **There is no water-use measure, on purpose.** The last federal count of water use by county is for 2015. The newer federal figures are modelled by watershed, not county, and stop in 2020. Neither says anything about the years data centers became a water story. Drought is the honest stand-in: it shows how dry a place has been, which is where water use matters most.
 
 Addresses are turned into map points, and matched to a county, by the U.S. Census Bureau's public geocoder. This site does not store them. "Use my location" never leaves the browser.
@@ -78,6 +80,7 @@ Each row shows the middle county with mapped data centers, the middle county wit
 npm ci
 npm run dev
 npm test
+npm run figures   # rebuild public/figures/ from the source files (dev and build do this themselves)
 npm run data   # refresh data/datacenters.json from OpenStreetMap
 CENSUS_API_KEY=... node scripts/fetch-measures.mjs   # refresh public/measures.json (free key from api.census.gov)
 node scripts/fetch-drought.mjs                       # refresh public/drought.json

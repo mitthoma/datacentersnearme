@@ -7,3 +7,6 @@ next-env.d.ts
 .DS_Store
 scan-result.json
 __pycache__
+# Rebuilt from the source files in public/ by scripts/split-figures.mjs
+public/figures
+public/figures.new
