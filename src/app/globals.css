@@ -142,6 +142,10 @@ a:hover { text-decoration-color: var(--bone); }
 
 .compare { margin-top: 72px; padding-top: 40px; border-top: 1px solid var(--line-2); }
 .compare-wait { margin: 40px 0 0; color: var(--ash); }
+/* While the figures for a new view are on their way, the last view stays up, dimmed. */
+.figures { transition: opacity 0.15s; }
+.figures[aria-busy='true'] { opacity: 0.55; }
+.figures-missed { margin: 16px 0 0; color: var(--ash); }
 .compare h2 { margin: 0; font-size: clamp(1.6rem, 3vw, 2.2rem); font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
 .compare-head p, .compare-lede { margin: 8px 0 0; max-width: 62ch; color: var(--bone-2); }
 .link { appearance: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 0.22em; cursor: pointer; }
