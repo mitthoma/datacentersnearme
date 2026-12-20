@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { mergeFiles, type ExtraFile, type MeasuresFile } from './compare.ts';
-import { DEFAULT_VIEW } from './saved.ts';
-import { assemble, needed, split } from './shards.ts';
+import { DEFAULT_VIEW, MEASURE_IDS } from './saved.ts';
+import { CENSUS_SOURCE, OTHER_SOURCES, assemble, needed, split } from './shards.ts';
 
 const base: MeasuresFile = {
   source: 'Census',
@@ -59,12 +59,14 @@ test('a measure that has not been loaded is absent, and nothing else changes', (
 
 test('the real files: split and put back together, nothing differs', () => {
   const read = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../public/${name}`, import.meta.url), 'utf8'));
-  const real = read('measures.json') as MeasuresFile;
-  const extras = ['jobs.json', 'house-prices.json', 'output.json', 'electricity.json', 'drought.json', 'air.json'].map(read) as ExtraFile[];
+  const real = read(CENSUS_SOURCE) as MeasuresFile;
+  const extras = OTHER_SOURCES.map(read) as ExtraFile[];
   const { index, shards } = split(real, extras);
   assert.deepEqual(assemble(index, shards), mergeFiles(real, extras));
   assert.equal(shards.length, index.measures.length);
   for (const id of ['population', 'income', 'electricity', 'jobs', 'pay', 'housePrices']) assert.ok(shards.some((s) => s.id === id), id);
+  // A link can only name a measure the address check knows, so that list has to be exactly the measures in the files.
+  assert.deepEqual([...index.measures.map((m) => m.id)].sort(), [...MEASURE_IDS].sort());
 });
 
 test('a view needs population, its own measure and its question, until a county or "Everything" asks for all of it', () => {

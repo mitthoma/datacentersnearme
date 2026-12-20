@@ -10,6 +10,11 @@ import { isFigure, mergeFiles, type ExtraFile, type MeasureInfo, type MeasuresFi
 import { PRESETS } from './presets.ts';
 import type { View } from './saved.ts';
 
+/** The Census file, which names every place. The others are folded into it. */
+export const CENSUS_SOURCE = 'measures.json';
+/** Every source other than the Census file, in public/. */
+export const OTHER_SOURCES = ['jobs.json', 'house-prices.json', 'output.json', 'electricity.json', 'drought.json', 'air.json'];
+
 /** Everything about the figures except the figures: small, and needed before anything can be drawn. */
 export interface Index extends Omit<MeasuresFile, 'places'> {
   measures: MeasureInfo[];

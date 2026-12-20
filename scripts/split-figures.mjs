@@ -9,10 +9,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { split } from '../src/lib/shards.ts';
+import { CENSUS_SOURCE, OTHER_SOURCES, split } from '../src/lib/shards.ts';
 
-/** Every source other than the Census file, which is measures.json. */
-export const OTHER_SOURCES = ['jobs.json', 'house-prices.json', 'output.json', 'electricity.json', 'drought.json', 'air.json'];
+export { OTHER_SOURCES };
 const FILE_SAFE = /^[A-Za-z][A-Za-z0-9]*$/;
 
 export function writeFigures(fromDir, toDir) {
@@ -23,7 +22,7 @@ export function writeFigures(fromDir, toDir) {
       throw new Error(`${name} could not be read: ${err.message}`);
     }
   };
-  const { index, shards } = split(read('measures.json'), OTHER_SOURCES.map(read));
+  const { index, shards } = split(read(CENSUS_SOURCE), OTHER_SOURCES.map(read));
   for (const shard of shards) if (!FILE_SAFE.test(shard.id)) throw new Error(`Measure id ${JSON.stringify(shard.id)} cannot be used as a file name.`);
 
   // Written somewhere else first and swapped in whole, so a failure part way never leaves half a set behind.
