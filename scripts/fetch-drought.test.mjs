@@ -137,7 +137,8 @@ describe('main', () => {
     expect(fetch.mock.calls.filter(([u]) => String(u).includes('CountyStatistics'))).toHaveLength(STATES.length);
     expect(String(fetch.mock.calls[0][0])).toContain('startdate=1/1/2006&enddate=12/31/2011');
     const [where, text] = write.mock.calls[0];
-    expect(where).toBe('public/drought.json');
+    // Next to the other source files, wherever the script is run from.
+    expect(String(where)).toBe(new URL('../public/drought.json', import.meta.url).href);
     const out = JSON.parse(text);
     expect(out.years).toEqual([FIRST_SHOWN, 2011]);
     expect(out.measures.map((m) => [m.id, m.unit, m.averaged, m.topic])).toEqual([['drought', 'percent', 5, 'Water and air']]);

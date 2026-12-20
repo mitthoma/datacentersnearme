@@ -20,7 +20,6 @@
 //
 // No key is needed.
 import fs from 'node:fs';
-import { pathToFileURL } from 'node:url';
 
 export const API = 'https://usdmdataservices.unl.edu/api';
 export const FIRST_SHOWN = 2010;
@@ -142,11 +141,11 @@ export async function main() {
     ],
     places,
   };
-  fs.writeFileSync('public/drought.json', JSON.stringify(out));
+  fs.writeFileSync(new URL('../public/drought.json', import.meta.url), JSON.stringify(out));
   console.error(`wrote public/drought.json: ${Object.keys(places).length} places, years ${years[0]} to ${years.at(-1)}`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.main) {
   main().catch((error) => {
     console.error(error.message);
     process.exit(1);
