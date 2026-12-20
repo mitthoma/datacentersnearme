@@ -358,6 +358,11 @@ export interface Stratum {
   without: string[];
 }
 
+/** A slice is compared only when it has at least five counties with data centers and ten without. */
+export function isComparable(s: Stratum): boolean {
+  return s.withCenters.length >= 5 && s.without.length >= 10;
+}
+
 /**
  * The slices a comparison is made over. With `band` set to 'matched', counties
  * are compared size by size, so that a big metro county is only ever set
@@ -370,7 +375,7 @@ export function strataFor(file: MeasuresFile, mapped: Record<string, number>, ch
     return [{ withCenters, without }];
   }
   return SIZE_BANDS.map((_, band) => splitCounties(file, mapped, { scope: choice.scope, band, min: choice.min }))
-    .filter((s) => s.withCenters.length >= 5 && s.without.length >= 10)
+    .filter(isComparable)
     .map(({ withCenters, without }) => ({ withCenters, without }));
 }
 

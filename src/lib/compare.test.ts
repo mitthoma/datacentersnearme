@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, expect, test } from 'vitest';
-import { SIZE_BANDS, TOPICS, bandOf, byTopic, change, compareGroups, figureOf, format, formatAxis, formatChange, formatFigure, formatGap, formatTick, groupOf, isDifference, isFigure, latestPopulation, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
+import { SIZE_BANDS, TOPICS, bandOf, byTopic, change, compareGroups, figureOf, format, formatAxis, formatChange, formatFigure, formatGap, formatTick, groupOf, isComparable, isDifference, isFigure, latestPopulation, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';
 
@@ -32,6 +32,13 @@ test('formatTick: the short axis form, or a change without a trailing .0', () =>
   assert.equal(formatTick(-2, 'percent', 'change'), '−2 pts');
   assert.equal(formatTick(2.5, 'percent', 'change'), '+2.5 pts');
   assert.equal(formatTick(3, 'per1000', 'change'), '+3.0 per 1,000');
+});
+
+test('isComparable: five counties with data centers and ten without, at least', () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => String(i));
+  assert.equal(isComparable({ withCenters: ids(5), without: ids(10) }), true);
+  assert.equal(isComparable({ withCenters: ids(4), without: ids(50) }), false);
+  assert.equal(isComparable({ withCenters: ids(50), without: ids(9) }), false);
 });
 
 test('change: percent change for amounts, percentage points for rates, null when an end is missing', () => {

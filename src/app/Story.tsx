@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import MeasureBar from './MeasureBar';
-import { SIZE_BANDS, byTopic, compareGroups, figureOf, formatFigure, latestPopulation, periodFor, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasureInfo, type MeasuresFile } from '@/lib/compare';
+import { SIZE_BANDS, byTopic, compareGroups, figureOf, formatFigure, isComparable, latestPopulation, periodFor, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasureInfo, type MeasuresFile } from '@/lib/compare';
 import { PRESETS } from '@/lib/presets';
 import { GROUP_MINS, type View } from '@/lib/saved';
 
@@ -33,7 +33,7 @@ export default function Story({ file, mapped, view, onView }: Props) {
     if (band !== 'matched') return [];
     return SIZE_BANDS.filter((_, i) => {
       const s = splitCounties(file, mapped, { scope, band: i, min });
-      return s.withCenters.length > 0 && !(s.withCenters.length >= 5 && s.without.length >= 10);
+      return s.withCenters.length > 0 && !isComparable(s);
     }).map((b) => b.label.toLowerCase());
   }, [file, mapped, scope, band, min]);
   // Every county that counts as having data centers, whatever its size.
