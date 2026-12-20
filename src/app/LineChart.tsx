@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { format, formatAxis, formatChange, isFigure, type Series, type Unit } from '@/lib/compare';
+import { format, formatChange, formatTick, isFigure, type Mode, type Series, type Unit } from '@/lib/compare';
 
 export interface Line {
   key: string;
@@ -20,7 +20,7 @@ interface Props {
   years: number[];
   lines: Line[];
   unit: Unit;
-  mode: 'change' | 'actual';
+  mode: Mode;
   /** Positions of the first and last year to draw. Sources end in different years. */
   start: number;
   end: number;
@@ -73,7 +73,7 @@ export default function LineChart({ years, lines, unit, mode, start, end, label 
 
   const x = (i: number) => pad.left + (last === start ? innerW / 2 : ((i - start) / (last - start)) * innerW);
   const y = (v: number) => pad.top + innerH - ((v - scale.min) / (scale.max - scale.min)) * innerH;
-  const tick = (v: number) => (mode === 'change' ? formatChange(v, unit).replace(/\.0(?=%| pts)/, '') : formatAxis(v, unit));
+  const tick = (v: number) => formatTick(v, unit, mode);
 
   const paths = lines.map((l) => {
     let d = '';

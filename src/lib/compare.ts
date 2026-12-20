@@ -4,6 +4,9 @@
 export type Series = Array<number | null>;
 export type Unit = 'people' | 'dollars' | 'percent' | 'cents' | 'index' | 'per1000' | 'score' | 'minutes';
 
+/** What a figure is read as: its change since a starting year, or the latest value. */
+export type Mode = 'change' | 'actual';
+
 /** True for a published figure. A gap in a series is null, or missing past its end. */
 export const isFigure = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -151,6 +154,11 @@ export function change(values: Series | undefined, from: number, to: number, uni
   return Math.round(((b - a) / a) * 1000) / 10;
 }
 
+/** One place's figure for a measure over a period: the latest value, or its change since the starting year. */
+export function figureOf(values: Series | undefined, period: { from: number; to: number }, unit: Unit, mode: Mode): number | null {
+  return mode === 'actual' ? (values?.[period.to] ?? null) : change(values, period.from, period.to, unit);
+}
+
 /** Every value as its change from the value at `base`. Lets a large place and a small one share a chart. */
 export function relative(values: Series | undefined, base: number, unit: Unit): Series {
   return (values ?? []).map((_, i) => (i < base ? null : change(values, base, i, unit)));
@@ -241,6 +249,16 @@ export function formatAxis(value: number, unit: Unit): string {
   return unit === 'dollars' ? `$${short}` : short;
 }
 
+/** A figure as it reads on the page: the value itself, or its change, signed. */
+export function formatFigure(value: number | null | undefined, unit: Unit, mode: Mode): string {
+  return mode === 'actual' ? format(value, unit) : formatChange(value, unit);
+}
+
+/** A figure on a chart axis or the map legend: the short form of a value, or a change without a trailing ".0". */
+export function formatTick(value: number, unit: Unit, mode: Mode): string {
+  return mode === 'actual' ? formatAxis(value, unit) : formatChange(value, unit).replace(/\.0(?=%| pts)/, '');
+}
+
 /** "Davidson County, Tennessee" -> "Davidson County" when the state is already clear from context. */
 export function shortName(name: string, sameStateAs?: string): string {
   const [county, state] = name.split(', ');
@@ -249,7 +267,7 @@ export function shortName(name: string, sameStateAs?: string): string {
 }
 
 /** The gap between two figures of the same kind, signed, in the unit a reader expects. */
-export function formatGap(a: number | null | undefined, b: number | null | undefined, unit: Unit, mode: 'change' | 'actual'): string {
+export function formatGap(a: number | null | undefined, b: number | null | undefined, unit: Unit, mode: Mode): string {
   if (!isFigure(a) || !isFigure(b)) return 'no data';
   const gap = a - b;
   const sign = gap > 0 ? '+' : gap < 0 ? '−' : '';
@@ -405,7 +423,7 @@ export function verdictOf(c: Comparison): Verdict {
 }
 
 /** The verdict in words. For a change, the words follow which way the figure moved. */
-export function verdictText(verdict: Verdict, mode: 'change' | 'actual', withValue: number): string {
+export function verdictText(verdict: Verdict, mode: Mode, withValue: number): string {
   if (verdict === 'same') return 'About the same';
   if (mode === 'actual') return verdict === 'more' ? 'Higher with data centers' : 'Lower with data centers';
   if (verdict === 'more') return withValue >= 0 ? 'Rose more with data centers' : 'Fell less with data centers';

@@ -2,12 +2,14 @@
 // a short list of measures that answer it, and whether the answer is a change
 // over time or where things stand now.
 
+import type { Mode } from './compare.ts';
+
 export interface Preset {
   id: string;
   question: string;
   /** Measure ids, in the order shown. Empty means every measure. */
   measures: string[];
-  mode: 'change' | 'actual';
+  mode: Mode;
 }
 
 export const PRESETS: Preset[] = [

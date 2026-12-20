@@ -1,12 +1,37 @@
 import assert from 'node:assert/strict';
 import { describe, expect, test } from 'vitest';
-import { SIZE_BANDS, TOPICS, bandOf, byTopic, change, compareGroups, format, formatAxis, formatChange, formatGap, groupOf, isDifference, isFigure, latestPopulation, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
+import { SIZE_BANDS, TOPICS, bandOf, byTopic, change, compareGroups, figureOf, format, formatAxis, formatChange, formatFigure, formatGap, formatTick, groupOf, isDifference, isFigure, latestPopulation, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';
 
 test('isFigure: a finite number is a figure; null, undefined and non-finite values are gaps', () => {
   for (const v of [0, -3.5, 120_000]) assert.equal(isFigure(v), true);
   for (const v of [null, undefined, Number.NaN, Infinity, -Infinity]) assert.equal(isFigure(v), false);
+});
+
+test('figureOf: the latest value, or its change since the starting year', () => {
+  const values = [100, null, 150];
+  assert.equal(figureOf(values, { from: 0, to: 2 }, 'dollars', 'actual'), 150);
+  assert.equal(figureOf(values, { from: 0, to: 2 }, 'dollars', 'change'), 50);
+  assert.equal(figureOf([12, 14], { from: 0, to: 1 }, 'percent', 'change'), 2);
+  assert.equal(figureOf(values, { from: 0, to: 1 }, 'dollars', 'actual'), null);
+  assert.equal(figureOf(undefined, { from: 0, to: 1 }, 'dollars', 'actual'), null);
+  assert.equal(figureOf(undefined, { from: 0, to: 1 }, 'dollars', 'change'), null);
+});
+
+test('formatFigure: a value in its unit, or a signed change', () => {
+  assert.equal(formatFigure(52_000, 'dollars', 'actual'), '$52,000');
+  assert.equal(formatFigure(4.25, 'dollars', 'change'), '+4.3%');
+  assert.equal(formatFigure(-1.5, 'percent', 'change'), '−1.5 pts');
+  assert.equal(formatFigure(null, 'percent', 'actual'), 'no data');
+});
+
+test('formatTick: the short axis form, or a change without a trailing .0', () => {
+  assert.equal(formatTick(80_000, 'dollars', 'actual'), '$80k');
+  assert.equal(formatTick(10, 'dollars', 'change'), '+10%');
+  assert.equal(formatTick(-2, 'percent', 'change'), '−2 pts');
+  assert.equal(formatTick(2.5, 'percent', 'change'), '+2.5 pts');
+  assert.equal(formatTick(3, 'per1000', 'change'), '+3.0 per 1,000');
 });
 
 test('change: percent change for amounts, percentage points for rates, null when an end is missing', () => {

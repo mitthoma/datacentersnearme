@@ -8,7 +8,7 @@ import MeasureBar from './MeasureBar';
 import Story from './Story';
 import Sources from './Sources';
 import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
-import { change, format, formatAxis, formatChange, groupOf, periodFor, shadeCuts, type MeasuresFile } from '@/lib/compare';
+import { change, figureOf, format, formatChange, formatFigure, formatTick, groupOf, periodFor, shadeCuts, type MeasuresFile } from '@/lib/compare';
 import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { within } from '@/lib/near';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
@@ -258,11 +258,11 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     (fips: string): number | null => {
       const values = measure ? file?.places[fips]?.v[measure.id] : undefined;
       if (!values || !measure) return null;
-      return view.mode === 'actual' ? (values[toIdx] ?? null) : change(values, fromIdx, toIdx, measure.unit);
+      return figureOf(values, { from: fromIdx, to: toIdx }, measure.unit, view.mode);
     },
     [file, measure, view.mode, fromIdx, toIdx],
   );
-  const say = useCallback((v: number | null) => (!measure ? '' : view.mode === 'actual' ? format(v, measure.unit) : formatChange(v, measure.unit)), [measure, view.mode]);
+  const say = useCallback((v: number | null) => (measure ? formatFigure(v, measure.unit, view.mode) : ''), [measure, view.mode]);
 
   const heat = useMemo(() => {
     if (!file || !shapes || !measure) return null;
@@ -511,7 +511,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const homePlace = view.home ? file?.places[view.home] : undefined;
   const stateKey = view.home?.slice(0, 2) ?? '';
   const hoverPlace = hover ? file?.places[hover] : undefined;
-  const cut = (v: number) => (!measure ? '' : view.mode === 'actual' ? formatAxis(v, measure.unit) : formatChange(v, measure.unit).replace(/\.0(?=%| pts)/, ''));
+  const cut = (v: number) => (measure ? formatTick(v, measure.unit, view.mode) : '');
 
   return (
     <section className="explore" aria-label="Find data centers near an address and compare the county" onPointerDownCapture={() => setEngaged(true)} onKeyDownCapture={() => setEngaged(true)}>

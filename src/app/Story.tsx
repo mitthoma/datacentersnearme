@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import MeasureBar from './MeasureBar';
-import { SIZE_BANDS, byTopic, change, compareGroups, format, formatChange, latestPopulation, periodFor, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasureInfo, type MeasuresFile } from '@/lib/compare';
+import { SIZE_BANDS, byTopic, compareGroups, figureOf, formatFigure, latestPopulation, periodFor, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasureInfo, type MeasuresFile } from '@/lib/compare';
 import { PRESETS } from '@/lib/presets';
 import { GROUP_MINS, type View } from '@/lib/saved';
 
@@ -47,17 +47,14 @@ export default function Story({ file, mapped, view, onView }: Props) {
     () =>
       shown.map((m) => {
         const period = periodFor(file, m, view.from);
-        const figure = (fips: string) => {
-          const values = places[fips]?.v[m.id];
-          return view.mode === 'actual' ? (values?.[period.to] ?? null) : change(values, period.from, period.to, m.unit);
-        };
+        const figure = (fips: string) => figureOf(places[fips]?.v[m.id], period, m.unit, view.mode);
         const result = compareGroups(strata, figure);
         return { measure: m, period, result, verdict: result ? verdictOf(result) : null, home: home ? figure(home) : null };
       }),
     [shown, file, places, view.from, view.mode, strata, home],
   );
 
-  const say = (v: number | null, m: MeasureInfo) => (view.mode === 'actual' ? format(v, m.unit) : formatChange(v, m.unit));
+  const say = (v: number | null, m: MeasureInfo) => formatFigure(v, m.unit, view.mode);
   const judged = rows.filter((r) => r.verdict);
   const different = judged.filter((r) => r.verdict !== 'same');
   const period = periodFor(file, measures.find((m) => m.id === view.measure) ?? measures[0], view.from);
