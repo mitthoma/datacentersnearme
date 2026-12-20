@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, expect, test } from 'vitest';
-import { SIZE_BANDS, TOPICS, bandOf, byTopic, change, compareGroups, format, formatAxis, formatChange, formatGap, groupOf, isDifference, latestPopulation, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
+import { SIZE_BANDS, TOPICS, bandOf, byTopic, change, compareGroups, format, formatAxis, formatChange, formatGap, groupOf, isDifference, isFigure, latestPopulation, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';
+
+test('isFigure: a finite number is a figure; null, undefined and non-finite values are gaps', () => {
+  for (const v of [0, -3.5, 120_000]) assert.equal(isFigure(v), true);
+  for (const v of [null, undefined, Number.NaN, Infinity, -Infinity]) assert.equal(isFigure(v), false);
+});
 
 test('change: percent change for amounts, percentage points for rates, null when an end is missing', () => {
   assert.equal(change([100, 110, 150], 0, 2, 'dollars'), 50);

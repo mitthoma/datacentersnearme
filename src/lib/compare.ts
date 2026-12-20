@@ -4,6 +4,9 @@
 export type Series = Array<number | null>;
 export type Unit = 'people' | 'dollars' | 'percent' | 'cents' | 'index' | 'per1000' | 'score' | 'minutes';
 
+/** True for a published figure. A gap in a series is null, or missing past its end. */
+export const isFigure = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
+
 /**
  * Units whose change is a plain difference. A poverty rate going from 12% to
  * 14% is up 2 points, not up 17%. Everything else changes in percent.
@@ -75,7 +78,7 @@ export function mergeFiles(base: MeasuresFile, extras: ExtraFile[]): MeasuresFil
   }
   const span = (id: string): { first?: number; last?: number } => {
     const seen = years.map(() => false);
-    for (const place of Object.values(places)) place.v[id]?.forEach((v, i) => has(v) && (seen[i] = true));
+    for (const place of Object.values(places)) place.v[id]?.forEach((v, i) => isFigure(v) && (seen[i] = true));
     const first = seen.indexOf(true);
     return first < 0 ? {} : { first: years[first], last: years[seen.lastIndexOf(true)] };
   };
@@ -119,9 +122,9 @@ export function byTopic(measures: MeasureInfo[]): Array<{ topic: string; measure
 export function periodFor(file: MeasuresFile, measure: MeasureInfo, wanted: number | null): { first: number; from: number; to: number; starts: number[] } {
   // Most measures have a national figure, and its years are the measure's years. One or two (air quality) do not, so the span found across every place is used instead.
   const national = file.places.US?.v[measure.id] ?? [];
-  let first = measure.first !== undefined ? file.years.indexOf(measure.first) : national.findIndex(has);
+  let first = measure.first !== undefined ? file.years.indexOf(measure.first) : national.findIndex(isFigure);
   let to = measure.last !== undefined ? file.years.indexOf(measure.last) : -1;
-  if (to < 0) for (let i = national.length - 1; i >= 0; i--) if (has(national[i])) { to = i; break; }
+  if (to < 0) for (let i = national.length - 1; i >= 0; i--) if (isFigure(national[i])) { to = i; break; }
   if (first < 0 || to < 0) {
     first = 0;
     to = file.years.length - 1;
@@ -134,8 +137,6 @@ export function periodFor(file: MeasuresFile, measure: MeasureInfo, wanted: numb
   return { first, from: file.years.indexOf(year), to, starts };
 }
 
-const has = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
-
 /**
  * Change between two positions in a series. For a rate (percent) it is the
  * difference in percentage points. For everything else it is the percent
@@ -144,7 +145,7 @@ const has = (v: number | null | undefined): v is number => typeof v === 'number'
 export function change(values: Series | undefined, from: number, to: number, unit: Unit): number | null {
   const a = values?.[from];
   const b = values?.[to];
-  if (!has(a) || !has(b)) return null;
+  if (!isFigure(a) || !isFigure(b)) return null;
   if (isDifference(unit)) return Math.round((b - a) * 10) / 10;
   if (a === 0) return null;
   return Math.round(((b - a) / a) * 1000) / 10;
@@ -162,18 +163,18 @@ export function relative(values: Series | undefined, base: number, unit: Unit): 
  * thing being asked about. Nothing else is matched.
  */
 export function peersFor(file: MeasuresFile, fips: string, mapped: Record<string, number>, want: 'with' | 'without', count = 3): string[] {
-  const own = file.places[fips]?.v.population?.find(has);
+  const own = file.places[fips]?.v.population?.find(isFigure);
   if (!own) return [];
   // A peer must still be published in the latest Census year. Other sources can run a year past it, so that is not simply the last position.
   let end = -1;
   for (const place of Object.values(file.places)) {
     const values = place.v.population ?? [];
-    for (let i = values.length - 1; i > end; i--) if (has(values[i])) end = i;
+    for (let i = values.length - 1; i > end; i--) if (isFigure(values[i])) end = i;
   }
   return Object.keys(file.places)
     .filter((key) => key.length === 5 && key !== fips && key.slice(0, 2) === fips.slice(0, 2) && (want === 'with') === Boolean(mapped[key]))
     .map((key) => ({ key, pop: file.places[key].v.population?.[0] ?? null, latest: file.places[key].v.population?.[end] ?? null }))
-    .filter((p): p is { key: string; pop: number; latest: number } => has(p.pop) && p.pop > 0 && has(p.latest))
+    .filter((p): p is { key: string; pop: number; latest: number } => isFigure(p.pop) && p.pop > 0 && isFigure(p.latest))
     .sort((a, b) => Math.abs(Math.log(a.pop / own)) - Math.abs(Math.log(b.pop / own)))
     .slice(0, count)
     .map((p) => p.key);
@@ -211,7 +212,7 @@ export function groupOf(value: number, cuts: number[]): number {
 }
 
 export function format(value: number | null | undefined, unit: Unit): string {
-  if (!has(value)) return 'no data';
+  if (!isFigure(value)) return 'no data';
   if (unit === 'percent') return `${value.toFixed(1)}%`;
   if (unit === 'cents') return `${value.toFixed(1)}¢`;
   if (unit === 'per1000') return `${value.toFixed(1)} per 1,000`;
@@ -222,7 +223,7 @@ export function format(value: number | null | undefined, unit: Unit): string {
 
 /** A change, signed. Rates and scores change in points, everything else in percent. */
 export function formatChange(value: number | null | undefined, unit: Unit): string {
-  if (!has(value)) return 'no data';
+  if (!isFigure(value)) return 'no data';
   const sign = value > 0 ? '+' : value < 0 ? '−' : '';
   const size = Math.abs(value).toFixed(1);
   if (unit === 'per1000') return `${sign}${size} per 1,000`;
@@ -249,7 +250,7 @@ export function shortName(name: string, sameStateAs?: string): string {
 
 /** The gap between two figures of the same kind, signed, in the unit a reader expects. */
 export function formatGap(a: number | null | undefined, b: number | null | undefined, unit: Unit, mode: 'change' | 'actual'): string {
-  if (!has(a) || !has(b)) return 'no data';
+  if (!isFigure(a) || !isFigure(b)) return 'no data';
   const gap = a - b;
   const sign = gap > 0 ? '+' : gap < 0 ? '−' : '';
   const size = Math.abs(gap);
@@ -277,7 +278,7 @@ export function bandOf(population: number): number {
 /** A county's latest published population, or null. */
 export function latestPopulation(file: MeasuresFile, fips: string): number | null {
   const values = file.places[fips]?.v.population ?? [];
-  for (let i = values.length - 1; i >= 0; i--) if (has(values[i])) return values[i] as number;
+  for (let i = values.length - 1; i >= 0; i--) if (isFigure(values[i])) return values[i] as number;
   return null;
 }
 
@@ -322,7 +323,7 @@ export interface Summary {
 
 /** The middle county and the spread around it. Null when there are no figures. */
 export function summarize(values: Array<number | null>): Summary | null {
-  const sorted = values.filter(has).sort((a, b) => a - b);
+  const sorted = values.filter(isFigure).sort((a, b) => a - b);
   if (sorted.length === 0) return null;
   const at = (q: number) => {
     const pos = (sorted.length - 1) * q;
