@@ -39,7 +39,8 @@ export default function Story({ file, mapped, view, onView }: Props) {
   // Every county that counts as having data centers, whatever its size.
   const total = useMemo(() => splitCounties(file, mapped, { scope, band: null, min }).withCenters.length, [file, mapped, scope, min]);
   const list = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
-  const states = useMemo(() => Object.entries(places).filter(([key]) => key.length === 2).map(([key, p]) => ({ key, name: p.n })).sort((a, b) => a.name.localeCompare(b.name)), [places]);
+  // States only. The country's key, "US", is two characters too, and is already the first choice.
+  const states = useMemo(() => Object.entries(places).filter(([key]) => /^\d{2}$/.test(key)).map(([key, p]) => ({ key, name: p.n })).sort((a, b) => a.name.localeCompare(b.name)), [places]);
 
   const shown: MeasureInfo[] = useMemo(() => (preset.measures.length ? preset.measures.flatMap((id) => measures.filter((m) => m.id === id)) : measures), [preset, measures]);
   const rows = useMemo(
