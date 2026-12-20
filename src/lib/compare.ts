@@ -164,9 +164,15 @@ export function relative(values: Series | undefined, base: number, unit: Unit): 
 export function peersFor(file: MeasuresFile, fips: string, mapped: Record<string, number>, want: 'with' | 'without', count = 3): string[] {
   const own = file.places[fips]?.v.population?.find(has);
   if (!own) return [];
+  // A peer must still be published in the latest Census year. Other sources can run a year past it, so that is not simply the last position.
+  let end = -1;
+  for (const place of Object.values(file.places)) {
+    const values = place.v.population ?? [];
+    for (let i = values.length - 1; i > end; i--) if (has(values[i])) end = i;
+  }
   return Object.keys(file.places)
     .filter((key) => key.length === 5 && key !== fips && key.slice(0, 2) === fips.slice(0, 2) && (want === 'with') === Boolean(mapped[key]))
-    .map((key) => ({ key, pop: file.places[key].v.population?.[0] ?? null, latest: file.places[key].v.population?.at(-1) ?? null }))
+    .map((key) => ({ key, pop: file.places[key].v.population?.[0] ?? null, latest: file.places[key].v.population?.[end] ?? null }))
     .filter((p): p is { key: string; pop: number; latest: number } => has(p.pop) && p.pop > 0 && has(p.latest))
     .sort((a, b) => Math.abs(Math.log(a.pop / own)) - Math.abs(Math.log(b.pop / own)))
     .slice(0, count)
