@@ -21,14 +21,16 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}', 'scripts/**/*.mjs'],
-      exclude: ['**/*.test.*', 'src/**/*.d.ts'],
+      exclude: ['**/*.test.*', 'src/**/*.d.ts', 'src/test/**'],
       reporter: ['text', 'html', 'json-summary', 'lcov'],
       reportsDirectory: './coverage',
+      // Two points under what the suite reached when these were set (lines 99.4, statements 98.8,
+      // functions 98.7, branches 93.7), so a change that drops coverage fails, and noise does not.
       thresholds: {
-        lines: 80,
-        statements: 80,
-        functions: 80,
-        branches: 70,
+        lines: 97,
+        statements: 96,
+        functions: 96,
+        branches: 91,
       },
     },
   },
