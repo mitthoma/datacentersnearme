@@ -98,6 +98,8 @@ A scheduled job (`.github/workflows/refresh.yml`) fetches the list of data cente
 
 Each refresh is one commit named `Data: <date>` that says what changed.
 
+At the end of every run, red ones too, `scripts/send-report.mjs` sends a short report to the platform API ([mitthoma/platform](https://github.com/mitthoma/platform)): whether the run went through, the commit, and counts of data centers, counties, and sources updated, unchanged, refused or failed. It needs the `PLATFORM_URL` variable and the `PLATFORM_REPORT_TOKEN` secret. Without them, or when the platform does not answer, it says so in the log and the run ends as it would have anyway.
+
 ## Credit
 
 Map data © OpenStreetMap contributors, available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1.0/). Base map by OpenFreeMap. County figures from the Census Bureau, the Bureau of Labor Statistics, the Bureau of Economic Analysis, the Federal Housing Finance Agency, the Energy Information Administration, the Environmental Protection Agency and the U.S. Drought Monitor.

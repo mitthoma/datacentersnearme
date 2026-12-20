@@ -151,6 +151,9 @@ if (import.meta.main) {
   const tmp = process.env.RUNNER_TEMP ?? os.tmpdir();
   if (message) fs.writeFileSync(path.join(tmp, 'refresh-message.txt'), message);
   if (trouble.length) fs.writeFileSync(path.join(tmp, 'refresh-trouble.txt'), trouble.map((r) => `${r.label}: ${r.status}. ${r.detail}`).join('\n') + '\n');
+  // Read by scripts/send-report.mjs at the end of the run.
+  const checked = { checkedAt: new Date().toISOString(), results: results.map(({ id, label, status }) => ({ id, label, status })) };
+  fs.writeFileSync(path.join(tmp, 'refresh-results.json'), JSON.stringify(checked));
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   console.log(summary);
 }
