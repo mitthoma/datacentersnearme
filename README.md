@@ -94,7 +94,7 @@ npm run figures         # rebuild public/figures/ from the source files (dev and
 
 Unit tests sit next to what they test (`src/**/*.test.ts(x)`, `scripts/*.test.mjs`). Components run in jsdom, and the map library is replaced with a stand-in there because it needs WebGL. End-to-end tests are in `e2e/` and run on a desktop and a phone-sized screen; the address lookup and the base map are answered inside the tests, so they need no network. The Python fetch scripts have their own tests: `cd scripts && python3 -m unittest test_scripts.py` (needs `pip install openpyxl==3.1.5 xlrd==2.0.2`).
 
-Every pull request runs five checks: Lint, Typecheck, Unit tests, E2E and Build (`.github/workflows/ci.yml`). The rules for `main` are in `.github/rulesets/main.json`.
+Every pull request runs five checks: Lint, Typecheck, Unit tests, E2E and Build (`.github/workflows/ci.yml`). The rules for `main` are in `.github/rulesets/main.json`. How the parts fit together is in `docs/architecture.md`.
 
 ### Refreshing the data
 
