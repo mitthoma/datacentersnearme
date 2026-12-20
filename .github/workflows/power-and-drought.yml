@@ -36,7 +36,7 @@ jobs:
       - run: python3 scripts/fetch_house_prices.py
       - run: python3 scripts/fetch_output.py
       - run: python3 scripts/fetch_air.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: federal
           path: |
@@ -57,7 +57,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: node scripts/fetch-drought.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: drought
           path: public/drought.json

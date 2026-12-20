@@ -27,7 +27,7 @@ jobs:
       - run: node scripts/fetch-measures.mjs
         env:
           CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: measures
           path: public/measures.json
