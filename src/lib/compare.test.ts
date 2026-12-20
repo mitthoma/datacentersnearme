@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { bandOf, byTopic, change, compareGroups, format, formatAxis, formatChange, formatGap, groupOf, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
+import { describe, expect, test } from 'vitest';
+import { SIZE_BANDS, TOPICS, bandOf, byTopic, change, compareGroups, format, formatAxis, formatChange, formatGap, groupOf, isDifference, latestPopulation, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';
 
@@ -220,4 +220,232 @@ test('verdicts read the way the figure moved', () => {
   assert.equal(verdictText('less', 'change', -6), 'Fell more with data centers');
   assert.equal(verdictText('more', 'actual', 40), 'Higher with data centers');
   assert.equal(verdictText('less', 'actual', 40), 'Lower with data centers');
+});
+
+describe('edge cases', () => {
+  test('isDifference: rates, rates per 1,000 and scores move by points; amounts and indexes by percent', () => {
+    expect((['percent', 'per1000', 'score'] as const).map(isDifference)).toEqual([true, true, true]);
+    expect((['people', 'dollars', 'cents', 'index', 'minutes'] as const).map(isDifference)).toEqual([false, false, false, false, false]);
+  });
+
+  test('change and relative: an index out of range, NaN and Infinity are gaps, never numbers', () => {
+    expect(change([1, 2], 0, 5, 'people')).toBeNull();
+    expect(change([Number.NaN, 2], 0, 1, 'people')).toBeNull();
+    expect(change([1, Number.POSITIVE_INFINITY], 0, 1, 'people')).toBeNull();
+    expect(change([2, 1], 0, 1, 'people')).toBe(-50);
+    expect(relative(undefined, 0, 'people')).toEqual([]);
+    expect(relative([1, 2, 3], 5, 'people')).toEqual([null, null, null]);
+  });
+
+  test('mergeFiles: with no other sources the Census file is only filled in, and a topic it does not know goes last', () => {
+    const merged = mergeFiles(base, []);
+    expect(merged.years).toEqual([2010, 2011, 2012]);
+    expect(merged.places['47001']).toEqual({ n: 'A County, Tennessee', v: { population: [10, 11, 12] } });
+    const odd = mergeFiles(base, [{ years: [2012], measures: [{ id: 'mystery', label: 'M', unit: 'people', topic: 'Not a topic' }], places: {} }]);
+    expect(odd.measures.map((m) => m.id)).toEqual(['population', 'mystery']);
+    expect(odd.measures[1]).not.toHaveProperty('first');
+    expect(odd.measures[1].credit).toBeUndefined();
+  });
+
+  test('mergeFiles: a measure that says who publishes it keeps its own words', () => {
+    const own = { ...base, measures: [{ id: 'population', label: 'P', unit: 'people' as const, table: 'B01003', credit: 'Mine', url: 'https://example.test', note: 'n', averaged: 1 }] };
+    const m = mergeFiles(own, []).measures[0];
+    expect([m.credit, m.url, m.note, m.averaged]).toEqual(['Mine', 'https://example.test', 'n', 1]);
+  });
+
+  test('mergeFiles: a Census measure with no figures anywhere links to the latest year of the file', () => {
+    const empty = { ...base, places: { US: { n: 'United States', v: { population: [null, null, null] } } } } as unknown as MeasuresFile;
+    const m = mergeFiles(empty, []).measures[0];
+    expect(m.url).toBe('https://api.census.gov/data/2012/acs/acs5/groups/B01003.html');
+    expect(m.first).toBeUndefined();
+  });
+
+  test('byTopic: an empty list has no groups, and a measure with no topic goes under the first', () => {
+    expect(byTopic([])).toEqual([]);
+    const groups = byTopic([{ id: 'a', label: 'A', unit: 'people' }, { id: 'b', label: 'B', unit: 'people', topic: TOPICS[0] }, { id: 'c', label: 'C', unit: 'people', topic: 'Power' }, { id: 'd', label: 'D', unit: 'people', topic: TOPICS[0] }]);
+    expect(groups.map((g) => [g.topic, g.measures.map((m) => m.id)])).toEqual([[TOPICS[0], ['a', 'b']], ['Power', ['c']], [TOPICS[0], ['d']]]);
+  });
+
+  test('periodFor: with no figures at all, the whole file is the period', () => {
+    const years = [2018, 2019, 2020];
+    const file = { years, measures: [], places: { US: { n: 'US', v: { x: [null, null, null] } } } } as unknown as MeasuresFile;
+    const p = periodFor(file, { id: 'x', label: '', unit: 'people' }, null);
+    expect([p.first, p.to]).toEqual([0, 2]);
+    expect(p.starts).toEqual([2018, 2019]);
+  });
+
+  test('periodFor: a span shorter than the averaging gives no starting years, and the first year is used', () => {
+    const years = [2020, 2021, 2022];
+    const file = { years, measures: [], places: { US: { n: 'US', v: { x: [1, 1, 1] } } } } as unknown as MeasuresFile;
+    const p = periodFor(file, { id: 'x', label: '', unit: 'dollars', averaged: 5 }, null);
+    expect(p.starts).toEqual([]);
+    expect(p.from).toBe(0);
+  });
+
+  test('periodFor: first and last come from the measure when it states them, and a tie picks the earlier year', () => {
+    const years = [2010, 2011, 2012, 2013, 2014];
+    const file = { years, measures: [], places: {} } as unknown as MeasuresFile;
+    const p = periodFor(file, { id: 'x', label: '', unit: 'cents', first: 2011, last: 2013 }, 2010);
+    expect([p.first, p.from, p.to]).toEqual([1, 1, 3]);
+    expect(p.starts).toEqual([2011, 2012]);
+    const tie = periodFor(file, { id: 'x', label: '', unit: 'cents', first: 2010, last: 2014 }, 2011.5);
+    expect(years[tie.from]).toBe(2011);
+  });
+
+  test('peersFor: a place with no population, a peer with a zero or missing population, and the count are all respected', () => {
+    const place = (pops: Array<number | null>) => ({ n: 'x', v: { population: pops } });
+    const file = { years: [2010, 2011], measures: [], places: { '47001': place([null, null]), '47003': place([0, 5]), '47005': place([5, null]), '47007': place([10, 12]), '47009': place([20, 22]) } } as unknown as MeasuresFile;
+    expect(peersFor(file, '47001', {}, 'without')).toEqual([]);
+    const own = { ...file, places: { ...file.places, '47001': place([10, 10]) } } as unknown as MeasuresFile;
+    expect(peersFor(own, '47001', {}, 'without')).toEqual(['47007', '47009']);
+    expect(peersFor(own, '47001', {}, 'without', 1)).toEqual(['47007']);
+    expect(peersFor(own, '47001', { '47009': 3 }, 'with')).toEqual(['47009']);
+  });
+
+  test('peersFor: a source that runs a year past the Census does not hide every peer, and a county no longer published is still left out', () => {
+    const census = {
+      ...base,
+      years: [2020, 2021],
+      places: {
+        US: { n: 'United States', v: { population: [300, 310] } },
+        '47001': { n: 'A, Tennessee', v: { population: [100, 101] } },
+        '47003': { n: 'B, Tennessee', v: { population: [110, 111] } },
+        '47005': { n: 'Gone, Tennessee', v: { population: [105, null] } },
+      },
+    } as unknown as MeasuresFile;
+    const power = { years: [2021, 2022], measures: [{ id: 'electricity', label: 'Price', unit: 'cents' as const }], places: { '47001': { v: { electricity: [1, 2] } } } };
+    const merged = mergeFiles(census, [power]);
+    expect(merged.places['47003'].v.population).toEqual([110, 111, null]);
+    expect(peersFor(merged, '47001', {}, 'without')).toEqual(['47003']);
+  });
+
+  test('quintiles: no values, one value, and fewer values than groups', () => {
+    expect(quintiles([])).toEqual([]);
+    expect(quintiles([7])).toEqual([7, 7, 7, 7]);
+    expect(quintiles([3, 1])).toEqual([1, 1, 3, 3]);
+    const input = [5, 4, 3, 2, 1];
+    quintiles(input);
+    expect(input).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  test('shadeCuts: no values, and a floor shared by only some places', () => {
+    expect(shadeCuts([])).toEqual({ cuts: [], floor: null });
+    const { cuts, floor } = shadeCuts([0, 0, 0, 0, 0, 0, 5]);
+    expect(floor).toBe(0);
+    expect(cuts).toEqual([5, 5, 5, 5]);
+  });
+
+  test('groupOf: below every cut is the lowest group, at or above every cut the highest, and no cuts is one group', () => {
+    expect(groupOf(-10, [1, 2, 3, 4])).toBe(0);
+    expect(groupOf(4, [1, 2, 3, 4])).toBe(4);
+    expect(groupOf(2, [1, 2, 3, 4])).toBe(2);
+    expect(groupOf(99, [])).toBe(0);
+  });
+
+  test('format: every unit, rounding, and every kind of missing value', () => {
+    expect(format(1234.5, 'people')).toBe('1,235');
+    expect(format(1234.4, 'index')).toBe('1,234');
+    expect(format(-50, 'dollars')).toBe('$-50');
+    expect(format(0, 'percent')).toBe('0.0%');
+    expect(format(59.6, 'minutes')).toBe('60 min');
+    expect(format(1500, 'minutes')).toBe('1,500 min');
+    expect(format(undefined, 'people')).toBe('no data');
+    expect(format(Number.NaN, 'people')).toBe('no data');
+    expect(format(Number.POSITIVE_INFINITY, 'dollars')).toBe('no data');
+  });
+
+  test('formatChange: signs, zero and missing', () => {
+    expect(formatChange(-0.04, 'dollars')).toBe('−0.0%');
+    expect(formatChange(0, 'dollars')).toBe('0.0%');
+    expect(formatChange(2, 'score')).toBe('+2.0 pts');
+    expect(formatChange(-1.25, 'per1000')).toBe('−1.3 per 1,000');
+    expect(formatChange(1, 'cents')).toBe('+1.0%');
+    expect(formatChange(1, 'minutes')).toBe('+1.0%');
+    expect(formatChange(null, 'percent')).toBe('no data');
+    expect(formatChange(undefined, 'percent')).toBe('no data');
+  });
+
+  test('formatAxis: thousands, millions, negatives and small numbers', () => {
+    expect(formatAxis(9_999, 'people')).toBe('9,999');
+    expect(formatAxis(10_000, 'people')).toBe('10k');
+    expect(formatAxis(-25_000, 'dollars')).toBe('$-25k');
+    expect(formatAxis(2_000_000, 'dollars')).toBe('$2M');
+    expect(formatAxis(-1_500_000, 'people')).toBe('-1.5M');
+    expect(formatAxis(12.345, 'per1000')).toBe('12.3');
+    expect(formatAxis(12.6, 'minutes')).toBe('13 min');
+    expect(formatAxis(101.4, 'index')).toBe('101');
+    expect(formatAxis(44.4, 'score')).toBe('44');
+  });
+
+  test('shortName: a name with no state, and no context to shorten against', () => {
+    expect(shortName('United States')).toBe('United States');
+    expect(shortName('Davidson County, Tennessee')).toBe('Davidson County, Tennessee');
+    expect(shortName('Davidson County, Tennessee', 'Tennessee')).toBe('Davidson County, Tennessee');
+  });
+
+  test('formatGap: every unit, both modes, zero and missing', () => {
+    expect(formatGap(5, 5, 'dollars', 'actual')).toBe('$0');
+    expect(formatGap(1500, 500, 'people', 'actual')).toBe('+1,000');
+    expect(formatGap(500, 1500, 'people', 'actual')).toBe('−1,000');
+    expect(formatGap(3, 1, 'score', 'actual')).toBe('+2.0 pts');
+    expect(formatGap(3, 1, 'per1000', 'change')).toBe('+2.0 per 1,000');
+    expect(formatGap(10, 2, 'cents', 'change')).toBe('+8.0 pts');
+    expect(formatGap(30, 1, 'minutes', 'change')).toBe('+29.0 pts');
+    expect(formatGap(1, undefined, 'people', 'actual')).toBe('no data');
+    expect(formatGap(Number.NaN, 1, 'people', 'actual')).toBe('no data');
+  });
+
+  test('size bands: each band starts where the one before ends', () => {
+    expect(SIZE_BANDS.map((b) => b.below)).toEqual([50_000, 250_000, 1_000_000, Infinity]);
+    expect([0, 249_999, 250_000, 1_000_000].map(bandOf)).toEqual([0, 1, 2, 3]);
+  });
+
+  test('latestPopulation: the newest year with a figure, or null', () => {
+    expect(latestPopulation(base, '48003')).toBe(11);
+    expect(latestPopulation(base, '47003')).toBe(60_000);
+    expect(latestPopulation(base, '00000')).toBeNull();
+    const none = { ...base, places: { '47001': { n: 'x', v: { population: [null] } } } } as unknown as MeasuresFile;
+    expect(latestPopulation(none, '47001')).toBeNull();
+    const noMeasure = { ...base, places: { '47001': { n: 'x', v: {} } } } as unknown as MeasuresFile;
+    expect(latestPopulation(noMeasure, '47001')).toBeNull();
+  });
+
+  test('splitCounties: states, the country and places with no population are never counted', () => {
+    const result = splitCounties(base, {}, { scope: 'US', band: null, min: 1 });
+    expect(result.withCenters).toEqual([]);
+    expect(result.without).toEqual(['47001', '47003', '48001', '48003']);
+    const noPop = { ...base, places: { '47001': { n: 'x', v: { population: [null, null, null] } } } } as unknown as MeasuresFile;
+    expect(splitCounties(noPop, { '47001': 4 }, { scope: 'US', band: null, min: 1 })).toEqual({ withCenters: [], without: [], between: 0 });
+  });
+
+  test('summarize: one value is its own middle and spread, and missing values are skipped', () => {
+    expect(summarize([4])).toEqual({ n: 1, p10: 4, q1: 4, median: 4, q3: 4, p90: 4 });
+    expect(summarize([])).toBeNull();
+    expect(summarize([Number.NaN, 2, null, 4])).toEqual({ n: 2, p10: 2.2, q1: 2.5, median: 3, q3: 3.5, p90: 3.8 });
+  });
+
+  test('strataFor: one size on its own, and every size ignored', () => {
+    const one = strataFor(base, { '48001': 1 }, { scope: 'US', band: 2, min: 1 });
+    expect(one).toEqual([{ withCenters: ['48001'], without: [] }]);
+    const all = strataFor(base, { '48001': 1 }, { scope: '47', band: null, min: 1 });
+    expect(all).toEqual([{ withCenters: [], without: ['47001', '47003'] }]);
+  });
+
+  test('compareGroups: no slices, and a slice where one side has figures for fewer than five', () => {
+    expect(compareGroups([], () => 1)).toBeNull();
+    const ids = (p: string, n: number) => Array.from({ length: n }, (_, i) => `${p}${String(i).padStart(4, '0')}`);
+    const strata = [{ withCenters: ids('1', 6), without: ids('2', 6) }];
+    expect(compareGroups(strata, (f) => (f.startsWith('2') && f.endsWith('0') ? 1 : f.startsWith('2') ? null : 1))).toBeNull();
+    const ok = compareGroups(strata, (f) => (f.startsWith('1') ? 10 : 4))!;
+    expect(ok).toEqual({ withValue: 10, withoutValue: 4, spread: 0, nWith: 6, nWithout: 6 });
+    expect(verdictOf(ok)).toBe('more');
+  });
+
+  test('verdictOf: a gap of exactly a quarter of the spread is a difference', () => {
+    const c = { withValue: 12.5, withoutValue: 10, spread: 10, nWith: 9, nWithout: 9 };
+    expect(verdictOf(c)).toBe('more');
+    expect(verdictOf({ ...c, withValue: 12.49 })).toBe('same');
+    expect(verdictText('more', 'change', 0)).toBe('Rose more with data centers');
+    expect(verdictText('less', 'change', 0)).toBe('Fell more with data centers');
+  });
 });

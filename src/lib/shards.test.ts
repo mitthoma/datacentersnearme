@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { mergeFiles, type ExtraFile, type MeasuresFile } from './compare.ts';
 import { DEFAULT_VIEW } from './saved.ts';
 import { assemble, needed, split } from './shards.ts';
@@ -80,4 +80,30 @@ test('a view needs population, its own measure and its question, until a county 
   assert.deepEqual(needed({ ...DEFAULT_VIEW, preset: 'all' }, index), all);
   assert.deepEqual(needed({ ...DEFAULT_VIEW, home: '47037' }, index), all);
   assert.deepEqual(needed({ ...DEFAULT_VIEW, preset: 'nonsense', measure: 'not-a-measure' }, index), ['population', 'income', 'housePrices', 'jobs', 'pay', 'electricity'], 'an unknown question falls back to the first, and an unknown measure asks for nothing');
+});
+
+describe('edge cases', () => {
+  test('an empty Census file splits into an index with no names and one empty piece per measure', () => {
+    const { index, shards } = split({ ...base, places: {} }, []);
+    expect(index.names).toEqual({});
+    expect(shards.map((s) => [s.id, s.v])).toEqual([['population', {}], ['income', {}]]);
+  });
+
+  test('a place with only gaps for a measure is left out of that piece', () => {
+    const gaps: MeasuresFile = { ...base, places: { ...base.places, '47187': { n: 'Williamson County, Tennessee', v: { population: [null, null, null], income: [1, 2, 3] } } } };
+    const { shards } = split(gaps, []);
+    expect(Object.keys(shards.find((s) => s.id === 'population')!.v)).not.toContain('47187');
+    expect(Object.keys(shards.find((s) => s.id === 'income')!.v)).toContain('47187');
+  });
+
+  test('a piece for a measure the index does not list is ignored', () => {
+    const { index, shards } = split(base, []);
+    const stray = { id: 'stray', v: { '47037': [1, 2, 3] } };
+    expect(assemble(index, [...shards, stray])).toEqual(assemble(index, shards));
+  });
+
+  test('a view that names a county always needs every measure, whatever the question', () => {
+    const { index } = split(base, [jobs]);
+    expect(needed({ ...DEFAULT_VIEW, home: '47037', preset: 'power' }, index)).toEqual(index.measures.map((m) => m.id));
+  });
 });
