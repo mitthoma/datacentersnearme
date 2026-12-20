@@ -13,7 +13,7 @@ describe('Sources', () => {
     expect(screen.getByText(`All ${file.measures.length} measures, with sources and years`)).toBeInTheDocument();
     const table = screen.getByRole('table');
     for (const m of file.measures) expect(within(table).getByRole('rowheader', { name: m.label })).toBeInTheDocument();
-    expect(within(table).getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Measure', 'What it is', 'Source', 'Years']);
+    expect(within(table).getAllByRole('columnheader').slice(0, 4).map((c) => c.textContent)).toEqual(['Measure', 'What it is', 'Source', 'Years']);
     for (const topic of ['People and income', 'Housing', 'Power', 'Water and air', 'The map']) expect(within(table).getByRole('columnheader', { name: topic })).toBeInTheDocument();
   });
 

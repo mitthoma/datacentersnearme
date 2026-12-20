@@ -425,7 +425,8 @@ describe('Explorer: the map', () => {
     click('47157');
     const second = lib.Popup.instances.at(-1)!;
     expect(second.node).toHaveTextContent('No mapped data centers');
-    expect(within(second.node!).getByRole('button', { name: 'Look at this county instead' })).toBeInTheDocument();
+    // The card is handed to the map, not put in the page, so it is checked where it is.
+    expect(within(second.node!).getByRole('button', { name: 'Look at this county instead' })).toHaveAttribute('type', 'button');
     act(() => within(second.node!).getByRole('button', { name: 'Add it to the comparison' }).click());
     await waitFor(() => expect(window.location.search).toBe('?county=47037&vs=47157'));
     await waitFor(() => expect(map.filters['vs-lines']).toEqual(['in', ['get', 'fips'], ['literal', ['47157']]]));

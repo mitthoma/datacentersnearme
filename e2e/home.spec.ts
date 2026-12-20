@@ -30,8 +30,7 @@ test.describe('the home page', () => {
     }
   });
 
-  test('the first Tab reaches the skip link, and it moves focus past the header', async ({ page, isMobile }) => {
-    test.skip(isMobile, 'Phones have no Tab key.');
+  test('the first Tab reaches the skip link, and it moves focus past the header', async ({ page }) => {
     await page.goto('/');
     await page.keyboard.press('Tab');
     const skip = page.getByRole('link', { name: 'Skip to content' });

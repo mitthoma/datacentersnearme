@@ -11,7 +11,7 @@ test.describe('a comparison is a link', () => {
     await expect(compare.getByRole('button', { name: 'Latest figure' })).toHaveAttribute('aria-pressed', 'true');
     const story = page.locator('#story');
     await expect(story.getByRole('button', { name: 'Do power bills go up?' })).toHaveAttribute('aria-pressed', 'true');
-    await story.getByText('Change what is compared').click();
+    await story.locator('summary', { hasText: 'Change what is compared' }).click();
     await expect(story.getByRole('combobox', { name: 'Where' })).toHaveValue('47');
     await expect(story.getByRole('combobox', { name: 'County size' })).toHaveValue('all');
     await expect(story.getByRole('combobox', { name: 'Counts as having data centers' })).toHaveValue('5');

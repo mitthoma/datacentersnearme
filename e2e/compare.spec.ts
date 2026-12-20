@@ -47,7 +47,7 @@ test.describe('counties with and without data centers', () => {
   test('what is compared can be changed: one state, one size, ignoring size, and a minimum', async ({ page }) => {
     await page.goto('/');
     await figuresReady(page);
-    await story(page).getByText('Change what is compared').click();
+    await story(page).locator('summary', { hasText: 'Change what is compared' }).click();
     await story(page).getByRole('combobox', { name: 'Where' }).selectOption({ label: 'Virginia' });
     await expect(page).toHaveURL(/[?&]in=51(&|$)/);
     await expect(story(page)).toContainText(/counties in Virginia (has|have)/);
@@ -63,7 +63,8 @@ test.describe('counties with and without data centers', () => {
     await expect(page).toHaveURL(/from=2012/);
     await story(page).getByRole('button', { name: 'Where things stand now' }).click();
     await expect(page).toHaveURL(/show=actual/);
-    await expect(story(page).getByRole('table').getByRole('columnheader', { name: 'Latest figure' })).toBeVisible();
+    // Narrow screens hide the table's header row and label each cell instead, so read the header without asking it to be visible.
+    await expect(story(page).locator('.story-row.is-head [role="columnheader"]').first()).toHaveText('Latest figure');
   });
 
   test('clicking a measure in the table shades the map by it and charts it', async ({ page }) => {

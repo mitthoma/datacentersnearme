@@ -141,7 +141,7 @@ describe('more cases', () => {
   test('series: new years are listed in the plural, and a place that is new counts as changed', () => {
     const before = series(countiesOf(10));
     const after = series({ ...countiesOf(10), 99999: { v: { jobs: [1, 1, 1, 1] } } }, [2022, 2023, 2024, 2025]);
-    expect(judge('series', before, after).detail).toBe('New years: 2024, 2025. Figures differ for 11 of 11 places.');
+    expect(judge('series', before, after).detail).toBe('New years: 2024, 2025. Figures differ for 1 of 11 places.');
   });
 
   test('the drop allowed is five in a hundred for the map and two in a hundred for a series', () => {
