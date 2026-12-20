@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { format, formatAxis, formatChange, type Series, type Unit } from '@/lib/compare';
+import { format, formatChange, formatTick, isFigure, type Mode, type Series, type Unit } from '@/lib/compare';
 
 export interface Line {
   key: string;
@@ -20,7 +20,7 @@ interface Props {
   years: number[];
   lines: Line[];
   unit: Unit;
-  mode: 'change' | 'actual';
+  mode: Mode;
   /** Positions of the first and last year to draw. Sources end in different years. */
   start: number;
   end: number;
@@ -28,7 +28,6 @@ interface Props {
 }
 
 const HEIGHT = 340;
-const has = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** Round tick values that cover the data, four to six of them. */
 function ticks(min: number, max: number): number[] {
@@ -66,7 +65,7 @@ export default function LineChart({ years, lines, unit, mode, start, end, label 
   const last = Math.min(end, years.length - 1);
 
   const scale = useMemo(() => {
-    const all = lines.flatMap((l) => l.values.slice(start, end + 1).filter(has));
+    const all = lines.flatMap((l) => l.values.slice(start, end + 1).filter(isFigure));
     if (mode === 'change') all.push(0);
     const t = ticks(Math.min(...all, Infinity) === Infinity ? 0 : Math.min(...all), Math.max(...all, -Infinity) === -Infinity ? 1 : Math.max(...all));
     return { ticks: t, min: t[0], max: t[t.length - 1] };
@@ -74,14 +73,14 @@ export default function LineChart({ years, lines, unit, mode, start, end, label 
 
   const x = (i: number) => pad.left + (last === start ? innerW / 2 : ((i - start) / (last - start)) * innerW);
   const y = (v: number) => pad.top + innerH - ((v - scale.min) / (scale.max - scale.min)) * innerH;
-  const tick = (v: number) => (mode === 'change' ? formatChange(v, unit).replace(/\.0(?=%| pts)/, '') : formatAxis(v, unit));
+  const tick = (v: number) => formatTick(v, unit, mode);
 
   const paths = lines.map((l) => {
     let d = '';
     let pen = false;
     for (let i = start; i <= last; i++) {
       const v = l.values[i];
-      if (!has(v)) {
+      if (!isFigure(v)) {
         pen = false;
         continue;
       }
@@ -89,7 +88,7 @@ export default function LineChart({ years, lines, unit, mode, start, end, label 
       pen = true;
     }
     let tip = -1;
-    for (let i = last; i >= start; i--) if (has(l.values[i])) { tip = i; break; }
+    for (let i = last; i >= start; i--) if (isFigure(l.values[i])) { tip = i; break; }
     return { line: l, d, end: tip };
   });
 
@@ -164,7 +163,7 @@ export default function LineChart({ years, lines, unit, mode, start, end, label 
         {paths.map((p) => {
           const i = at ?? p.end;
           const v = p.line.values[i];
-          return i >= 0 && has(v) ? <circle key={p.line.key} cx={x(i)} cy={y(v)} r={p.line.strong ? 4.5 : 4} fill={p.line.color} stroke="var(--raised)" strokeWidth="2" /> : null;
+          return i >= 0 && isFigure(v) ? <circle key={p.line.key} cx={x(i)} cy={y(v)} r={p.line.strong ? 4.5 : 4} fill={p.line.color} stroke="var(--raised)" strokeWidth="2" /> : null;
         })}
         {wide
           ? ends.map((e) => (

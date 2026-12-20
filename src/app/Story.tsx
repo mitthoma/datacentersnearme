@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import MeasureBar from './MeasureBar';
-import { SIZE_BANDS, byTopic, change, compareGroups, format, formatChange, latestPopulation, periodFor, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasureInfo, type MeasuresFile } from '@/lib/compare';
+import { SIZE_BANDS, byTopic, compareGroups, figureOf, formatFigure, isComparable, latestPopulation, periodFor, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasureInfo, type MeasuresFile } from '@/lib/compare';
 import { PRESETS } from '@/lib/presets';
 import { GROUP_MINS, type View } from '@/lib/saved';
 
@@ -33,30 +33,28 @@ export default function Story({ file, mapped, view, onView }: Props) {
     if (band !== 'matched') return [];
     return SIZE_BANDS.filter((_, i) => {
       const s = splitCounties(file, mapped, { scope, band: i, min });
-      return s.withCenters.length > 0 && !(s.withCenters.length >= 5 && s.without.length >= 10);
+      return s.withCenters.length > 0 && !isComparable(s);
     }).map((b) => b.label.toLowerCase());
   }, [file, mapped, scope, band, min]);
   // Every county that counts as having data centers, whatever its size.
   const total = useMemo(() => splitCounties(file, mapped, { scope, band: null, min }).withCenters.length, [file, mapped, scope, min]);
   const list = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
-  const states = useMemo(() => Object.entries(places).filter(([key]) => key.length === 2).map(([key, p]) => ({ key, name: p.n })).sort((a, b) => a.name.localeCompare(b.name)), [places]);
+  // States only. The country's key, "US", is two characters too, and is already the first choice.
+  const states = useMemo(() => Object.entries(places).filter(([key]) => /^\d{2}$/.test(key)).map(([key, p]) => ({ key, name: p.n })).sort((a, b) => a.name.localeCompare(b.name)), [places]);
 
   const shown: MeasureInfo[] = useMemo(() => (preset.measures.length ? preset.measures.flatMap((id) => measures.filter((m) => m.id === id)) : measures), [preset, measures]);
   const rows = useMemo(
     () =>
       shown.map((m) => {
         const period = periodFor(file, m, view.from);
-        const figure = (fips: string) => {
-          const values = places[fips]?.v[m.id];
-          return view.mode === 'actual' ? (values?.[period.to] ?? null) : change(values, period.from, period.to, m.unit);
-        };
+        const figure = (fips: string) => figureOf(places[fips]?.v[m.id], period, m.unit, view.mode);
         const result = compareGroups(strata, figure);
         return { measure: m, period, result, verdict: result ? verdictOf(result) : null, home: home ? figure(home) : null };
       }),
     [shown, file, places, view.from, view.mode, strata, home],
   );
 
-  const say = (v: number | null, m: MeasureInfo) => (view.mode === 'actual' ? format(v, m.unit) : formatChange(v, m.unit));
+  const say = (v: number | null, m: MeasureInfo) => formatFigure(v, m.unit, view.mode);
   const judged = rows.filter((r) => r.verdict);
   const different = judged.filter((r) => r.verdict !== 'same');
   const period = periodFor(file, measures.find((m) => m.id === view.measure) ?? measures[0], view.from);

@@ -22,3 +22,15 @@ export function within<T extends Place>(list: T[], from: Place, radius: number):
     .filter((item) => item.miles <= radius)
     .sort((a, b) => a.miles - b.miles);
 }
+
+/** A circle of `radius` miles around `origin`, as `steps` + 1 points of [lon, lat], the last one closing it. Close enough for drawing and for sampling. */
+export function circle(origin: Place, radius: number, steps = 96): number[][] {
+  const points: number[][] = [];
+  const dLat = radius / 69.05;
+  const dLon = dLat / Math.cos((origin.lat * Math.PI) / 180);
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    points.push([origin.lon + Math.cos(a) * dLon, origin.lat + Math.sin(a) * dLat]);
+  }
+  return points;
+}

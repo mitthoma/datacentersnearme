@@ -1,6 +1,7 @@
 // A comparison is saved two ways: as a link (everything is in the address)
 // and as a short list kept in this browser. Nothing is stored on a server.
 
+import type { Mode } from './compare.ts';
 import { PRESET_IDS } from './presets.ts';
 
 export interface View {
@@ -11,7 +12,7 @@ export interface View {
   measure: string;
   /** The year changes are counted from. Null means ten years before the latest. */
   from: number | null;
-  mode: 'change' | 'actual';
+  mode: Mode;
   heat: boolean;
   /** Which question the with-and-without comparison is answering. */
   preset: string;

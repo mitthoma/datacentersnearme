@@ -6,9 +6,14 @@
 // Putting every piece back together gives exactly what folding the source
 // files in the browser used to give. A test holds that to the real files.
 
-import { mergeFiles, type ExtraFile, type MeasureInfo, type MeasuresFile, type Series } from './compare.ts';
+import { isFigure, mergeFiles, type ExtraFile, type MeasureInfo, type MeasuresFile, type Series } from './compare.ts';
 import { PRESETS } from './presets.ts';
 import type { View } from './saved.ts';
+
+/** The Census file, which names every place. The others are folded into it. */
+export const CENSUS_SOURCE = 'measures.json';
+/** Every source other than the Census file, in public/. */
+export const OTHER_SOURCES = ['jobs.json', 'house-prices.json', 'output.json', 'electricity.json', 'drought.json', 'air.json'];
 
 /** Everything about the figures except the figures: small, and needed before anything can be drawn. */
 export interface Index extends Omit<MeasuresFile, 'places'> {
@@ -23,14 +28,12 @@ export interface Shard {
   v: Record<string, Series>;
 }
 
-const has = (v: number | null | undefined): v is number => typeof v === 'number';
-
 export function split(base: MeasuresFile, extras: ExtraFile[]): { index: Index; shards: Shard[] } {
   const { places, ...rest } = mergeFiles(base, extras);
   const names = Object.fromEntries(Object.entries(places).map(([key, place]) => [key, place.n]));
   const shards = rest.measures.map((m) => {
     const v: Record<string, Series> = {};
-    for (const [key, place] of Object.entries(places)) if (place.v[m.id]?.some(has)) v[key] = place.v[m.id];
+    for (const [key, place] of Object.entries(places)) if (place.v[m.id]?.some(isFigure)) v[key] = place.v[m.id];
     return { id: m.id, v };
   });
   return { index: { ...rest, names }, shards };

@@ -125,7 +125,8 @@ function restore(file) {
   execFileSync('git', ['checkout', 'HEAD', '--', file]);
 }
 
-if (import.meta.main) {
+/** Judges every file the workflow fetched, puts back the ones not kept, and writes the message, the trouble list and the results for the report. */
+export function main() {
   const results = [];
   for (const spec of FILES) {
     const outcome = process.env[`OUTCOME_${spec.id.toUpperCase()}`];
@@ -157,3 +158,5 @@ if (import.meta.main) {
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   console.log(summary);
 }
+
+if (import.meta.main) main();

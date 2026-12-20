@@ -74,14 +74,32 @@ Each row shows the middle county with mapped data centers, the middle county wit
 - **Survey estimates have margins of error,** wide ones for small counties. They are not shown yet.
 - **Build dates are not on the map.** Fewer than one in a hundred mapped sites carries one, so there is no "since it was built" view.
 
-## Run it
+## Development
+
+Node 24 (see `.nvmrc`). Python 3.12 only for the Python fetch scripts.
 
 ```bash
-npm ci
-npm run dev
-npm test
-npm run figures   # rebuild public/figures/ from the source files (dev and build do this themselves)
-npm run data   # refresh data/datacenters.json from OpenStreetMap
+npm ci                  # install
+npm run dev             # http://localhost:3000 (splits the figures first)
+npm run lint            # ESLint, Next.js rules
+npm run typecheck       # tsc, no emit
+npm test                # unit tests (Vitest), no network
+npm run test:watch      # the same, rerun on save
+npm run test:coverage   # unit tests with a coverage report in coverage/
+npm run build           # production build (splits the figures first)
+npx playwright install chromium   # once, for the end-to-end tests
+npm run test:e2e        # end-to-end tests (Playwright) against the production build; run npm run build first
+npm run figures         # rebuild public/figures/ from the source files (dev and build do this themselves)
+```
+
+Unit tests sit next to what they test (`src/**/*.test.ts(x)`, `scripts/*.test.mjs`). Components run in jsdom, and the map library is replaced with a stand-in there because it needs WebGL. End-to-end tests are in `e2e/` and run on a desktop and a phone-sized screen; the address lookup and the base map are answered inside the tests, so they need no network. The Python fetch scripts have their own tests: `cd scripts && python3 -m unittest test_scripts.py` (needs `pip install openpyxl==3.1.5 xlrd==2.0.2`).
+
+Every pull request runs five checks: Lint, Typecheck, Unit tests, E2E and Build (`.github/workflows/ci.yml`). The rules for `main` are in `.github/rulesets/main.json`. How the parts fit together is in `docs/architecture.md`.
+
+### Refreshing the data
+
+```bash
+npm run data                                         # refresh data/datacenters.json from OpenStreetMap
 CENSUS_API_KEY=... node scripts/fetch-measures.mjs   # refresh public/measures.json (free key from api.census.gov)
 node scripts/fetch-drought.mjs                       # refresh public/drought.json
 pip install openpyxl==3.1.5 xlrd==2.0.2             # for the Python scripts below

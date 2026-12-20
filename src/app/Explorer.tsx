@@ -8,14 +8,12 @@ import MeasureBar from './MeasureBar';
 import Story from './Story';
 import Sources from './Sources';
 import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
-import { change, format, formatAxis, formatChange, groupOf, periodFor, shadeCuts, type MeasuresFile } from '@/lib/compare';
+import { change, figureOf, format, formatChange, formatFigure, formatTick, groupOf, periodFor, shadeCuts, type MeasuresFile } from '@/lib/compare';
 import { countyAt, toShapes, type CountyShape } from '@/lib/county';
-import { within } from '@/lib/near';
+import { circle, within } from '@/lib/near';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
 import { assemble, needed, type Index, type Shard } from '@/lib/shards';
-
-/** One mapped site. `kind` is 0 for a running data center, 1 for a campus mapped as land, 2 for one being built. */
-type Row = readonly [lat: number, lon: number, name: string | null, operator: string | null, areaM2: number, id: string, kind: 0 | 1 | 2];
+import { footprint, fromRow, siteName, siteSize, type Row, type Site } from '@/lib/sites';
 
 interface Origin {
   lat: number;
@@ -29,7 +27,6 @@ const RADII = [10, 25, 50];
 /** Written by scripts/split-figures.mjs when the site is built: an index, and one file per measure. */
 const FIGURES = '/figures';
 const STYLE = 'https://tiles.openfreemap.org/styles/dark';
-const SQFT_PER_M2 = 10.7639;
 
 type MapLibre = typeof import('maplibre-gl');
 
@@ -51,34 +48,6 @@ function loadMapLibrary(): Promise<MapLibre> {
   return library;
 }
 if (typeof window !== 'undefined') loadMapLibrary().catch(() => {});
-
-const label = (r: { name: string | null; operator: string | null }) => r.name ?? r.operator ?? 'Unnamed data center';
-function sqft(m2: number, kind: number = 0): string {
-  if (kind === 2) return 'being built';
-  if (kind === 1) return 'campus, buildings not mapped';
-  if (!(m2 > 0)) return 'size not mapped';
-  const ft = m2 * SQFT_PER_M2;
-  return ft >= 1_000_000 ? `${(ft / 1_000_000).toFixed(1)}M sq ft` : `${Math.max(1, Math.round(ft / 1000))}k sq ft`;
-}
-
-/** A square with the building's footprint area, centred on it. Drawn as a column once the map is zoomed in. */
-function square(lat: number, lon: number, areaM2: number): number[][][] {
-  const half = Math.max(45, Math.sqrt(areaM2 || 2500)) / 2;
-  const dLat = half / 111_320;
-  const dLon = dLat / Math.cos((lat * Math.PI) / 180);
-  return [[[lon - dLon, lat - dLat], [lon + dLon, lat - dLat], [lon + dLon, lat + dLat], [lon - dLon, lat + dLat], [lon - dLon, lat - dLat]]];
-}
-
-function ring(origin: { lat: number; lon: number }, radiusMiles: number, steps = 96): number[][] {
-  const points: number[][] = [];
-  const dLat = radiusMiles / 69.05;
-  const dLon = dLat / Math.cos((origin.lat * Math.PI) / 180);
-  for (let i = 0; i <= steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    points.push([origin.lon + Math.cos(a) * dLon, origin.lat + Math.sin(a) * dLat]);
-  }
-  return points;
-}
 
 /** The map symbol for one data center: a pale tile with three dark shelves, like a server rack seen from the front. One being built is the same tile, hollow. */
 function rackIcon(hollow: boolean): ImageData {
@@ -116,11 +85,13 @@ function rackIcon(hollow: boolean): ImageData {
 const withHome = (view: View, fips: string): View => (view.home === fips ? view : { ...view, home: fips, vs: view.vs.map((v) => (v === fips ? null : v)) });
 
 export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly Row[]; mapped: Record<string, number>; mapDataAsOf: string }) {
-  const places = useMemo(() => rows.map(([lat, lon, name, operator, areaM2, id, kind]) => ({ lat, lon, name, operator, areaM2, id, kind })), [rows]);
+  const places = useMemo(() => rows.map(fromRow), [rows]);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const marker = useRef<Marker | null>(null);
   const [maplibregl, setMaplibregl] = useState<MapLibre | null>(null);
+  /** Set when the browser cannot draw the map (no WebGL). Everything else on the page still works. */
+  const [noMap, setNoMap] = useState(false);
   const [ready, setReady] = useState(false);
   const [layered, setLayered] = useState(false);
   const [query, setQuery] = useState('');
@@ -256,11 +227,11 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     (fips: string): number | null => {
       const values = measure ? file?.places[fips]?.v[measure.id] : undefined;
       if (!values || !measure) return null;
-      return view.mode === 'actual' ? (values[toIdx] ?? null) : change(values, fromIdx, toIdx, measure.unit);
+      return figureOf(values, { from: fromIdx, to: toIdx }, measure.unit, view.mode);
     },
     [file, measure, view.mode, fromIdx, toIdx],
   );
-  const say = useCallback((v: number | null) => (!measure ? '' : view.mode === 'actual' ? format(v, measure.unit) : formatChange(v, measure.unit)), [measure, view.mode]);
+  const say = useCallback((v: number | null) => (measure ? formatFigure(v, measure.unit, view.mode) : ''), [measure, view.mode]);
 
   const heat = useMemo(() => {
     if (!file || !shapes || !measure) return null;
@@ -291,13 +262,20 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
 
   useEffect(() => {
     if (!box.current || !maplibregl) return;
-    const m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
+    let m: MapLibreMap;
+    try {
+      m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
+    } catch {
+      // The map library throws when the browser has no WebGL. Left alone, that error takes the whole explorer down with it.
+      setNoMap(true);
+      return;
+    }
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.on('load', () => {
-      const point = (p: (typeof places)[number]) => ({ type: 'Feature' as const, properties: { id: p.id, title: label(p), size: sqft(p.areaM2, p.kind) }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
+      const point = (p: Site) => ({ type: 'Feature' as const, properties: { id: p.id, title: siteName(p), size: siteSize(p.areaM2, p.kind) }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
       m.addSource('underway', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 2).map(point) } });
-      m.addSource('points', { type: 'geojson', cluster: true, clusterMaxZoom: 7, clusterRadius: 42, data: { type: 'FeatureCollection', features: places.filter((p) => p.kind !== 2).map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2, p.kind) }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } })) } });
-      m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 0).map((p) => ({ type: 'Feature', properties: { id: p.id, title: label(p), size: sqft(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: square(p.lat, p.lon, p.areaM2) } })) } });
+      m.addSource('points', { type: 'geojson', cluster: true, clusterMaxZoom: 7, clusterRadius: 42, data: { type: 'FeatureCollection', features: places.filter((p) => p.kind !== 2).map(point) } });
+      m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 0).map((p) => ({ type: 'Feature', properties: { id: p.id, title: siteName(p), size: siteSize(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: footprint(p.lat, p.lon, p.areaM2) } })) } });
       m.addSource('ring', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       m.addLayer({ id: 'ring', type: 'line', source: 'ring', paint: { 'line-color': '#ece8e1', 'line-width': 1.2, 'line-dasharray': [2, 3], 'line-opacity': 0.7 } });
       // Data centers are drawn as a small server-rack tile. Where several sit close together at a distance, one disc carries the count.
@@ -435,7 +413,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   useEffect(() => {
     const m = map.current;
     if (!m || !ready || !origin || !maplibregl) return;
-    (m.getSource('ring') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ring(origin, radius) } });
+    (m.getSource('ring') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: circle(origin, radius) } });
     marker.current?.remove();
     marker.current = new maplibregl.Marker({ color: '#ece8e1' }).setLngLat([origin.lon, origin.lat]).addTo(m);
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -461,7 +439,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const nearby = useMemo(() => {
     if (!origin || !shapes) return [];
     const seen = new Set<string>();
-    for (const [lon, lat] of [[origin.lon, origin.lat], ...ring(origin, radius, 16), ...ring(origin, radius / 2, 8)]) {
+    for (const [lon, lat] of [[origin.lon, origin.lat], ...circle(origin, radius, 16), ...circle(origin, radius / 2, 8)]) {
       const county = countyAt(shapes, lat, lon);
       if (county) seen.add(county.fips);
     }
@@ -502,7 +480,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const homePlace = view.home ? file?.places[view.home] : undefined;
   const stateKey = view.home?.slice(0, 2) ?? '';
   const hoverPlace = hover ? file?.places[hover] : undefined;
-  const cut = (v: number) => (!measure ? '' : view.mode === 'actual' ? formatAxis(v, measure.unit) : formatChange(v, measure.unit).replace(/\.0(?=%| pts)/, ''));
+  const cut = (v: number) => (measure ? formatTick(v, measure.unit, view.mode) : '');
 
   return (
     <section className="explore" aria-label="Find data centers near an address and compare the county" onPointerDownCapture={() => setEngaged(true)} onKeyDownCapture={() => setEngaged(true)}>
@@ -525,6 +503,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
       <div className="stage">
         <div className="map-wrap">
           <div ref={box} className="map" role="application" aria-label="Map of mapped data centers in the United States, with counties shaded by the chosen measure. The same figures are in the comparison after the map." />
+          {noMap ? <p className="map-none" role="status">This browser could not draw the map. The address search, the list of what is near it and the comparison below still work.</p> : null}
           <p className="map-key">
             <span><i className="key-rack" aria-hidden="true" />Data center</span>
             <span><i className="key-rack is-hollow" aria-hidden="true" />Being built</span>
@@ -578,8 +557,8 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
                 {found.slice(0, 40).map((f) => (
                   <li key={f.id}>
                     <button type="button" onClick={() => map.current?.flyTo({ center: [f.lon, f.lat], zoom: 14.5, pitch: 60 })}>
-                      <span className="results-name">{label(f)}</span>
-                      <span className="results-meta">{f.miles.toFixed(1)} mi, {sqft(f.areaM2, f.kind)}{f.name && f.operator && f.operator !== f.name ? `, ${f.operator}` : ''}</span>
+                      <span className="results-name">{siteName(f)}</span>
+                      <span className="results-meta">{f.miles.toFixed(1)} mi, {siteSize(f.areaM2, f.kind)}{f.name && f.operator && f.operator !== f.name ? `, ${f.operator}` : ''}</span>
                     </button>
                   </li>
                 ))}

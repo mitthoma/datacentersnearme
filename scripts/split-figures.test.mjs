@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
-import { OTHER_SOURCES, writeFigures } from './split-figures.mjs';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { OTHER_SOURCES, main, writeFigures } from './split-figures.mjs';
 
 const census = (measures = [{ id: 'population', label: 'Population', unit: 'people', table: 'B01003' }]) => ({
   source: 'Census', sourceUrl: 'https://example.test', fetchedAt: '2026-12-01T00:00:00Z', years: [2020, 2021], measures,
@@ -15,14 +15,14 @@ function sources(dir, { skip, censusFile = census() } = {}) {
   fs.writeFileSync(path.join(dir, 'measures.json'), JSON.stringify(censusFile));
   OTHER_SOURCES.forEach((name, i) => name !== skip && fs.writeFileSync(path.join(dir, name), JSON.stringify(other(`extra${i}`))));
 }
-const temp = (t) => {
+const temp = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'figures-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
 
-test('writes an index and one file per measure, and replaces what was there', (t) => {
-  const dir = temp(t);
+test('writes an index and one file per measure, and replaces what was there', () => {
+  const dir = temp();
   sources(dir);
   const out = path.join(dir, 'figures');
   fs.mkdirSync(path.join(out, 'measure'), { recursive: true });
@@ -38,8 +38,8 @@ test('writes an index and one file per measure, and replaces what was there', (t
   assert.equal(fs.existsSync(`${out}.new`), false);
 });
 
-test('a source that is missing or cut short stops the build and leaves the last set alone', (t) => {
-  const dir = temp(t);
+test('a source that is missing or cut short stops the build and leaves the last set alone', () => {
+  const dir = temp();
   sources(dir);
   const out = path.join(dir, 'figures');
   writeFigures(dir, out);
@@ -52,9 +52,31 @@ test('a source that is missing or cut short stops the build and leaves the last 
   assert.equal(fs.readFileSync(path.join(out, 'index.json'), 'utf8'), before);
 });
 
-test('a measure id that could escape the folder is refused', (t) => {
-  const dir = temp(t);
+test('a measure id that could escape the folder is refused', () => {
+  const dir = temp();
   sources(dir, { censusFile: census([{ id: '../../etc', label: 'x', unit: 'people', table: 'B0' }]) });
   assert.throws(() => writeFigures(dir, path.join(dir, 'figures')), /cannot be used as a file name/);
   assert.equal(fs.existsSync(path.join(dir, 'figures')), false);
+});
+
+test('main rebuilds the figures folder beside the source files and says how much it wrote', () => {
+  const dir = temp();
+  sources(dir);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  expect(main(dir)).toEqual({ measures: 7, places: 2 });
+  expect(fs.existsSync(path.join(dir, 'figures', 'index.json'))).toBe(true);
+  expect(log).toHaveBeenCalledWith('Wrote public/figures: 7 measures for 2 places.');
+});
+
+test('every other source file the site reads is folded in, and measures.json is not listed twice', () => {
+  expect(OTHER_SOURCES).toEqual(['jobs.json', 'house-prices.json', 'output.json', 'electricity.json', 'drought.json', 'air.json']);
+  expect(OTHER_SOURCES).not.toContain('measures.json');
+});
+
+test('a measure id with a dot, a dash or a leading digit is refused too', () => {
+  for (const id of ['a.b', 'a-b', '1a', '']) {
+    const dir = temp();
+    sources(dir, { censusFile: census([{ id, label: 'x', unit: 'people', table: 'B0' }]) });
+    expect(() => writeFigures(dir, path.join(dir, 'figures'))).toThrow(/cannot be used as a file name/);
+  }
 });

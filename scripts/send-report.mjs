@@ -81,14 +81,15 @@ function head() {
   }
 }
 
-if (import.meta.main) {
+/** Builds the report from the files on disk and sends it, or prints it when there is nowhere to send it. Never throws. */
+export async function main(argv = process.argv) {
   try {
     const tmp = process.env.RUNNER_TEMP ?? os.tmpdir();
     const report = buildReport(
       readJson(path.join(tmp, 'refresh-results.json')),
       Object.fromEntries(FILES.map((f) => [f.path, readJson(f.path)])),
       {
-        ok: process.argv.includes('--ok'),
+        ok: argv.includes('--ok'),
         now: new Date().toISOString(),
         commit: head(),
         url: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : undefined,
@@ -116,3 +117,5 @@ if (import.meta.main) {
     console.log(`::warning::The report could not be sent: ${err.message}`);
   }
 }
+
+if (import.meta.main) await main();
