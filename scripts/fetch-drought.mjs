@@ -22,10 +22,10 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const API = 'https://usdmdataservices.unl.edu/api';
-const FIRST_SHOWN = 2010;
-const SPAN = 5;
-const STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
+export const API = 'https://usdmdataservices.unl.edu/api';
+export const FIRST_SHOWN = 2010;
+export const SPAN = 5;
+export const STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
 
 /**
  * Turns the service's weekly rows into one running total per place and year.
@@ -68,7 +68,7 @@ export function averaged(byYear, years, span = SPAN) {
   });
 }
 
-async function ask(path, aoi, from, to) {
+export async function ask(path, aoi, from, to) {
   const url = `${API}/${path}/GetDroughtSeverityStatisticsByAreaPercent?aoi=${aoi}&startdate=1/1/${from}&enddate=12/31/${to}&statisticsType=1`;
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
@@ -86,13 +86,13 @@ async function ask(path, aoi, from, to) {
 }
 
 /** Position of a named column in the header line. The service has added columns before, so nothing is assumed. */
-function position(csv, name) {
+export function position(csv, name) {
   const at = csv.slice(0, csv.indexOf('\n')).trim().split(',').indexOf(name);
   if (at < 0) throw new Error(`The Drought Monitor answer has no ${name} column.`);
   return at;
 }
 
-async function main() {
+export async function main() {
   // Only finished years. The current year's average would be missing its last weeks.
   const last = new Date().getUTCFullYear() - 1;
   const from = FIRST_SHOWN - SPAN + 1;

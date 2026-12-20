@@ -11,11 +11,11 @@
 // own past in isolation.
 import fs from 'node:fs';
 
-const FIRST = 2010;
+export const FIRST = 2010;
 // The newest release is tried every time. A year the Census Bureau has not published yet is skipped.
 const LAST = new Date().getUTCFullYear() - 1;
 // B23025 (employment) starts in 2011. Missing cells are written as null.
-const VARS = ['B01003_001E', 'B19013_001E', 'B25077_001E', 'B25064_001E', 'B17001_001E', 'B17001_002E', 'B23025_003E', 'B23025_005E'];
+export const VARS = ['B01003_001E', 'B19013_001E', 'B25077_001E', 'B25064_001E', 'B17001_001E', 'B17001_002E', 'B23025_003E', 'B23025_005E'];
 
 export const MEASURES = [
   { id: 'population', label: 'Population', unit: 'people', table: 'B01003', topic: 'People and income' },
@@ -44,7 +44,7 @@ export const cleanName = (name) => typeof name === 'string' && name.length > 0 &
 const KEY = process.env.CENSUS_API_KEY;
 
 /** One question to the Census Bureau. Returns rows, or null when that year is not published. A refused key stops the run at once. */
-async function ask(year, scope) {
+export async function ask(year, scope) {
   const tries = [VARS, VARS.filter((v) => !v.startsWith('B23025'))];
   for (const vars of tries) {
     const url = `https://api.census.gov/data/${year}/acs/acs5?get=NAME,${vars.join(',')}&for=${scope}&key=${KEY}`;
@@ -70,7 +70,8 @@ async function ask(year, scope) {
   return null;
 }
 
-if (import.meta.main) {
+/** Fetches every published year and writes public/measures.json. */
+export async function main() {
   if (!KEY) {
     console.error('Set CENSUS_API_KEY. A key is free: https://api.census.gov/data/key_signup.html');
     process.exit(1);
@@ -103,3 +104,5 @@ if (import.meta.main) {
   fs.writeFileSync(new URL('../public/measures.json', import.meta.url), JSON.stringify(out));
   console.log(`wrote public/measures.json: ${Object.keys(places).length} places, years ${years[0]} to ${years.at(-1)}`);
 }
+
+if (import.meta.main) await main();

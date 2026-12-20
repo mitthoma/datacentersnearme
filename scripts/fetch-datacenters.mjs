@@ -8,11 +8,11 @@
 // Database License. Anything built from this file has to say so.
 import fs from 'node:fs';
 
-const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+export const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 // Mappers tag data centers several ways. Buildings and equipment rooms carry
 // one of the first three. Whole campuses are usually drawn as industrial land
 // tagged industrial=data_centre. Sites being built carry construction=data_center.
-const QUERY = `[out:json][timeout:300];
+export const QUERY = `[out:json][timeout:300];
 area["ISO3166-1"="US"][admin_level=2]->.us;
 (
   nwr["telecom"="data_center"](area.us);
@@ -125,13 +125,13 @@ export function normalize(elements) {
   return kept.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-const MAX_AGE_DAYS = 14;
+export const MAX_AGE_DAYS = 14;
 
 /**
  * Asks each server in turn and returns the first answer whose map data is recent. A server running on old data is skipped.
  * These are free public servers and they are often all busy at once, so the whole list is tried up to three times, a minute apart.
  */
-async function fetchOsm() {
+export async function fetchOsm() {
   let last;
   for (let round = 1; round <= 3; round++) {
     for (const server of SERVERS) {
@@ -157,7 +157,8 @@ async function fetchOsm() {
   throw new Error(`None of the ${SERVERS.length} OpenStreetMap query servers gave a usable answer in three tries, so nothing was written. Last: ${last.message}`);
 }
 
-if (import.meta.main) {
+/** Fetches, folds and writes the file. With `--dry` it prints the summary and writes nothing. */
+export async function main(argv = process.argv) {
   const osm = await fetchOsm();
   const records = normalize(osm.elements);
   const out = { source: 'OpenStreetMap contributors, Open Database License', osmDataAsOf: osm.osm3s?.timestamp_osm_base ?? null, fetchedAt: new Date().toISOString(), count: records.filter((r) => r.status !== 'construction').length, datacenters: records };
@@ -171,9 +172,11 @@ if (import.meta.main) {
   console.log(`being built: ${records.filter((r) => r.status === 'construction').length}`);
   console.log(`OpenStreetMap data as of: ${out.osmDataAsOf}`);
   console.log('most common operators:', byOperator.map(([k, v]) => `${k} ${v}`).join(' | '));
-  if (!process.argv.includes('--dry')) {
+  if (!argv.includes('--dry')) {
     fs.mkdirSync(new URL('../data/', import.meta.url), { recursive: true });
     fs.writeFileSync(new URL('../data/datacenters.json', import.meta.url), JSON.stringify(out) + '\n');
     console.log('wrote data/datacenters.json');
   }
 }
+
+if (import.meta.main) await main();

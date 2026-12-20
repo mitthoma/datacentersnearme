@@ -37,8 +37,11 @@ export function writeFigures(fromDir, toDir) {
   return { measures: shards.length, places: Object.keys(index.names).length };
 }
 
-if (import.meta.main) {
-  const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
+/** Rebuilds public/figures from the source files beside it. */
+export function main(publicDir = fileURLToPath(new URL('../public/', import.meta.url))) {
   const out = writeFigures(publicDir, path.join(publicDir, 'figures'));
   console.log(`Wrote public/figures: ${out.measures} measures for ${out.places} places.`);
+  return out;
 }
+
+if (import.meta.main) main();
