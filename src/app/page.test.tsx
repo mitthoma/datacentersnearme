@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from 'vitest';
 import Home from './page';
 import type Explorer from './Explorer';
 import raw from '../../data/datacenters.json';
+import { formatDate } from '@/lib/data';
 import { mappedByCounty } from '@/lib/mapped';
 
 // The explorer has tests of its own. Here only what the page hands it matters.
@@ -17,6 +18,8 @@ vi.mock('./Explorer', () => ({
 }));
 
 const running = raw.datacenters.filter((d) => (d as { status?: string }).status !== 'construction').length;
+// Read from the file, not written down: the refresh job runs these tests on freshly fetched data.
+const asOf = formatDate(raw.osmDataAsOf ?? raw.fetchedAt);
 
 describe('the home page', () => {
   test('leads with the number of running data centers on the map', () => {
@@ -28,7 +31,7 @@ describe('the home page', () => {
 
   test('says how many are being built and how fresh the map is', () => {
     render(<Home />);
-    expect(screen.getByText(`${raw.datacenters.length - running} more are being built. Map data as of December 15, 2026.`, { exact: false })).toBeInTheDocument();
+    expect(screen.getByText(`${raw.datacenters.length - running} more are being built. Map data as of ${asOf}.`, { exact: false })).toBeInTheDocument();
   });
 
   test('hands the explorer every site as a short row, the counts by county and the map date', () => {
@@ -41,7 +44,8 @@ describe('the home page', () => {
     expect([...kinds].every((k) => k === 0 || k === 1 || k === 2)).toBe(true);
     expect(props.rows.filter((r) => r[6] === 2)).toHaveLength(raw.datacenters.length - running);
     expect(props.mapped).toEqual(mappedByCounty());
-    expect(props.mapDataAsOf).toBe('December 15, 2026');
+    expect(props.mapDataAsOf).toBe(asOf);
+    expect(asOf).toMatch(/^[A-Z][a-z]+ \d{1,2}, \d{4}$/);
   });
 
   test('says plainly what the figures can and cannot tell you', () => {
