@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { onTestFinished, test } from 'vitest';
 import { OTHER_SOURCES, writeFigures } from './split-figures.mjs';
 
 const census = (measures = [{ id: 'population', label: 'Population', unit: 'people', table: 'B01003' }]) => ({
@@ -15,14 +15,14 @@ function sources(dir, { skip, censusFile = census() } = {}) {
   fs.writeFileSync(path.join(dir, 'measures.json'), JSON.stringify(censusFile));
   OTHER_SOURCES.forEach((name, i) => name !== skip && fs.writeFileSync(path.join(dir, name), JSON.stringify(other(`extra${i}`))));
 }
-const temp = (t) => {
+const temp = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'figures-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
 
-test('writes an index and one file per measure, and replaces what was there', (t) => {
-  const dir = temp(t);
+test('writes an index and one file per measure, and replaces what was there', () => {
+  const dir = temp();
   sources(dir);
   const out = path.join(dir, 'figures');
   fs.mkdirSync(path.join(out, 'measure'), { recursive: true });
@@ -38,8 +38,8 @@ test('writes an index and one file per measure, and replaces what was there', (t
   assert.equal(fs.existsSync(`${out}.new`), false);
 });
 
-test('a source that is missing or cut short stops the build and leaves the last set alone', (t) => {
-  const dir = temp(t);
+test('a source that is missing or cut short stops the build and leaves the last set alone', () => {
+  const dir = temp();
   sources(dir);
   const out = path.join(dir, 'figures');
   writeFigures(dir, out);
@@ -52,8 +52,8 @@ test('a source that is missing or cut short stops the build and leaves the last 
   assert.equal(fs.readFileSync(path.join(out, 'index.json'), 'utf8'), before);
 });
 
-test('a measure id that could escape the folder is refused', (t) => {
-  const dir = temp(t);
+test('a measure id that could escape the folder is refused', () => {
+  const dir = temp();
   sources(dir, { censusFile: census([{ id: '../../etc', label: 'x', unit: 'people', table: 'B0' }]) });
   assert.throws(() => writeFigures(dir, path.join(dir, 'figures')), /cannot be used as a file name/);
   assert.equal(fs.existsSync(path.join(dir, 'figures')), false);

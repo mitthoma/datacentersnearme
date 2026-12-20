@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { bandOf, byTopic, change, compareGroups, format, formatAxis, formatChange, formatGap, groupOf, mergeFiles, peersFor, periodFor, quintiles, relative, shadeCuts, shortName, splitCounties, strataFor, summarize, verdictOf, verdictText, type MeasuresFile } from './compare.ts';
 import { countyAt, toShapes } from './county.ts';
 import { DEFAULT_VIEW, fromQuery, toQuery } from './saved.ts';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { miles, within } from './near.ts';
 
 const nashville = { lat: 36.1627, lon: -86.7816 };

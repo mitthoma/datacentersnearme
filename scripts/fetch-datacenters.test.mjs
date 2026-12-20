@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { distance, inside, kindOf, normalize, ringArea } from './fetch-datacenters.mjs';
 
 test('ringArea: a 100 m by 100 m square is about 10,000 square metres', () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { MEASURES, cleanName, toMeasures } from './fetch-measures.mjs';
 
 test('toMeasures: counts become rates, and the Census "not available" codes become null', () => {
