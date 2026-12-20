@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import maplibregl from 'maplibre-gl';
+import type { GeoJSONSource, Map as MapLibreMap, Marker } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Compare from './Compare';
 import MeasureBar from './MeasureBar';
@@ -30,6 +30,27 @@ const RADII = [10, 25, 50];
 const FIGURES = '/figures';
 const STYLE = 'https://tiles.openfreemap.org/styles/dark';
 const SQFT_PER_M2 = 10.7639;
+
+type MapLibre = typeof import('maplibre-gl');
+
+// The map library is about a megabyte of script, a quarter of a megabyte
+// compressed. Imported the plain way it would sit in the page's own bundle,
+// and the address box and the comparison would do nothing until all of it had
+// downloaded and run. So it is fetched on its own. The download starts as soon
+// as this file runs in the browser, so it overlaps the page starting up
+// instead of waiting for the map to mount.
+let library: Promise<MapLibre> | null = null;
+function loadMapLibrary(): Promise<MapLibre> {
+  library ??= import('maplibre-gl').then(
+    (m) => m.default,
+    (err: unknown) => {
+      library = null; // a later mount tries again
+      throw err;
+    },
+  );
+  return library;
+}
+if (typeof window !== 'undefined') loadMapLibrary().catch(() => {});
 
 const label = (r: { name: string | null; operator: string | null }) => r.name ?? r.operator ?? 'Unnamed data center';
 function sqft(m2: number, kind: number = 0): string {
@@ -97,8 +118,9 @@ const withHome = (view: View, fips: string): View => (view.home === fips ? view 
 export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly Row[]; mapped: Record<string, number>; mapDataAsOf: string }) {
   const places = useMemo(() => rows.map(([lat, lon, name, operator, areaM2, id, kind]) => ({ lat, lon, name, operator, areaM2, id, kind })), [rows]);
   const box = useRef<HTMLDivElement>(null);
-  const map = useRef<maplibregl.Map | null>(null);
-  const marker = useRef<maplibregl.Marker | null>(null);
+  const map = useRef<MapLibreMap | null>(null);
+  const marker = useRef<Marker | null>(null);
+  const [maplibregl, setMaplibregl] = useState<MapLibre | null>(null);
   const [ready, setReady] = useState(false);
   const [layered, setLayered] = useState(false);
   const [query, setQuery] = useState('');
@@ -258,7 +280,17 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   current.current = { view, file, measure, figure, say, mapped, patch, latest, fromYear: years[fromIdx] };
 
   useEffect(() => {
-    if (!box.current) return;
+    let live = true;
+    loadMapLibrary()
+      .then((lib) => live && setMaplibregl(() => lib))
+      .catch(() => {}); // no map, but the address search and the comparison still work
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!box.current || !maplibregl) return;
     const m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.on('load', () => {
@@ -301,7 +333,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
         const f = e.features?.[0];
         if (!f || f.geometry.type !== 'Point') return;
         const centre = f.geometry.coordinates as [number, number];
-        (m.getSource('points') as maplibregl.GeoJSONSource)
+        (m.getSource('points') as GeoJSONSource)
           .getClusterExpansionZoom(f.properties?.cluster_id as number)
           .then((zoom) => m.easeTo({ center: centre, zoom: Math.min(zoom + 0.4, 12) }))
           .catch(() => m.easeTo({ center: centre, zoom: m.getZoom() + 2 }));
@@ -317,12 +349,12 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
       setReady(false);
       setLayered(false);
     };
-  }, [places]);
+  }, [places, maplibregl]);
 
   // County outlines go under the map's own labels, so place names stay readable over the shading.
   useEffect(() => {
     const m = map.current;
-    if (!m || !ready || !geo || m.getSource('counties')) return;
+    if (!m || !ready || !geo || !maplibregl || m.getSource('counties')) return;
     const underLabels = m.getStyle().layers.find((l) => l.type === 'symbol')?.id;
     m.addSource('counties', { type: 'geojson', data: geo });
     m.addLayer({ id: 'heat', type: 'fill', source: 'counties', paint: { 'fill-color': NO_DATA_COLOR, 'fill-opacity': 0 } }, underLabels);
@@ -372,7 +404,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
       popup.addTo(m);
     });
     setLayered(true);
-  }, [ready, geo]);
+  }, [ready, geo, maplibregl]);
 
   // Shade every county by the chosen measure. Five groups of equal size, one hue, lighter means more.
   const shaded = Boolean(layered && heat && view.heat);
@@ -402,13 +434,13 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
 
   useEffect(() => {
     const m = map.current;
-    if (!m || !ready || !origin) return;
-    (m.getSource('ring') as maplibregl.GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ring(origin, radius) } });
+    if (!m || !ready || !origin || !maplibregl) return;
+    (m.getSource('ring') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ring(origin, radius) } });
     marker.current?.remove();
     marker.current = new maplibregl.Marker({ color: '#ece8e1' }).setLngLat([origin.lon, origin.lat]).addTo(m);
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     m.flyTo({ center: [origin.lon, origin.lat], zoom: radius <= 10 ? 10.2 : radius <= 25 ? 9 : 8, pitch: 55, duration: reduce ? 0 : 2200 });
-  }, [origin, radius, ready]);
+  }, [origin, radius, ready, maplibregl]);
 
   // A searched address picks its county.
   const originCounty = useMemo(() => (origin ? (origin.county ?? (shapes ? (countyAt(shapes, origin.lat, origin.lon)?.fips ?? null) : null)) : null), [origin, shapes]);

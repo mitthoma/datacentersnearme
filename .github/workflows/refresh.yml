@@ -11,6 +11,7 @@ name: Refresh data
 # changed and nothing shrank. A source that fails or looks cut short keeps its
 # old file, the others still go in, and the run ends red so it gets noticed.
 # The site is built with the new files before anything is committed.
+# Last, scripts/send-report.mjs tells the platform how the run went.
 #
 # A pull request that touches this file or the check is a dry run: everything
 # is fetched, checked and built, and nothing is committed.
@@ -24,6 +25,7 @@ on:
       - ".github/workflows/refresh.yml"
       - "scripts/refresh-check.mjs"
       - "scripts/refresh-check.test.mjs"
+      - "scripts/send-report.mjs"
   workflow_dispatch:
     inputs:
       scope:
@@ -154,3 +156,15 @@ jobs:
             cat "$RUNNER_TEMP/refresh-trouble.txt"
             exit 1
           fi
+
+      # Tells the platform (mitthoma/platform) how the run went, red runs too.
+      # This never fails the refresh: with no URL or token, or a platform that
+      # does not answer, it says so in the log and stops. A pull request's dry
+      # run gets no token, so it prints the report instead of sending it.
+      - name: Send a report to the platform
+        if: always()
+        continue-on-error: true
+        env:
+          PLATFORM_URL: ${{ vars.PLATFORM_URL }}
+          PLATFORM_REPORT_TOKEN: ${{ github.event_name != 'pull_request' && secrets.PLATFORM_REPORT_TOKEN || '' }}
+        run: node scripts/send-report.mjs ${{ job.status == 'success' && '--ok' || '' }}
