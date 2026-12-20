@@ -16,14 +16,20 @@ This site puts federal figures next to a map and lets people draw conclusions. P
 npm ci
 npm run lint
 npm run typecheck
-npm test            # node --test over scripts/*.test.mjs and src/**/*.test.ts. No network.
+npm test            # unit tests, Vitest, over src/**/*.test.ts(x) and scripts/*.test.mjs. No network.
 npm run build       # splits the figures first, so it also proves the data files are whole
+npm run test:e2e    # end-to-end tests, Playwright, against the build above. `npx playwright install chromium` once.
 cd scripts && python3 -m unittest test_scripts.py   # the Python fetch scripts; needs openpyxl and xlrd (versions in the README)
 ```
 
-Run the first five before you finish. Run the Python tests if you touched a `.py` file. CI runs lint, types, tests and build on every pull request.
+Run the first five before you finish, and the end-to-end tests if you touched anything on the page. Run the Python tests if you touched a `.py` file. CI runs Lint, Typecheck, Unit tests, E2E and Build on every pull request, and all five must pass to merge.
 
-The fetch scripts (`npm run data`, `node scripts/fetch-*.mjs`, `python3 scripts/fetch_*.py`) call federal servers and OpenStreetMap, and `fetch-measures.mjs` needs `CENSUS_API_KEY`. Only run them if the task is about fetching.
+## Tests
+
+- Unit tests are Vitest. They sit next to the file they test. Components are tested with Testing Library in jsdom (`// @vitest-environment jsdom` at the top of the file); the map library is replaced with a stand-in, because it needs WebGL.
+- End-to-end tests are Playwright, in `e2e/`, run against the production build on a desktop and a phone-sized screen. The address lookup and the base map are answered inside the tests.
+- Every change needs tests: a new behaviour needs a test that fails without it, and a fixed bug needs a test that would have caught it. Tests never touch the network: replace `fetch`, the clock and the file system at the boundary.
+- Coverage thresholds are in `vitest.config.ts`. Do not lower them to get a change through.
 
 ## Rules
 
@@ -33,7 +39,7 @@ The fetch scripts (`npm run data`, `node scripts/fetch-*.mjs`, `python3 scripts/
 4. Do not change what a comparison is claimed to mean: the "about the same" rule, the same-size matching, the wording under "What this can and cannot tell you". Those are the maintainer's to change.
 5. A new county measure needs a federal source, listed in the README table and on the page under "Where every number comes from".
 6. Keep the first visit light. The page loads the figures index and the measures the opening view draws, and the rest only once someone uses the explorer. Do not import a large file or library into a client component's top level; fetch it or import it when it is needed.
-7. A new behaviour in `scripts/` or `src/lib/` needs a test that fails without it. Tests do not touch the network.
+7. A new behaviour anywhere needs a test that fails without it (see Tests above). Tests do not touch the network.
 8. No new dependency without a line in the pull request saying why.
 9. Do not add tracking, analytics, or a request to a third party from the page. Addresses are not logged or stored anywhere.
 10. Do not touch `.github/`, secrets, or anything that changes who can run what, unless the task says so.

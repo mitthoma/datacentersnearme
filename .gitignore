@@ -10,3 +10,9 @@ __pycache__
 # Rebuilt from the source files in public/ by scripts/split-figures.mjs
 public/figures
 public/figures.new
+
+# Test output
+coverage
+playwright-report
+test-results
+blob-report
