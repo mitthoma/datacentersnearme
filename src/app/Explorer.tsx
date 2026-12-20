@@ -121,6 +121,8 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const map = useRef<MapLibreMap | null>(null);
   const marker = useRef<Marker | null>(null);
   const [maplibregl, setMaplibregl] = useState<MapLibre | null>(null);
+  /** Set when the browser cannot draw the map (no WebGL). Everything else on the page still works. */
+  const [noMap, setNoMap] = useState(false);
   const [ready, setReady] = useState(false);
   const [layered, setLayered] = useState(false);
   const [query, setQuery] = useState('');
@@ -291,7 +293,14 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
 
   useEffect(() => {
     if (!box.current || !maplibregl) return;
-    const m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
+    let m: MapLibreMap;
+    try {
+      m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
+    } catch {
+      // The map library throws when the browser has no WebGL. Left alone, that error takes the whole explorer down with it.
+      setNoMap(true);
+      return;
+    }
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
     m.on('load', () => {
       const point = (p: (typeof places)[number]) => ({ type: 'Feature' as const, properties: { id: p.id, title: label(p), size: sqft(p.areaM2, p.kind) }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
@@ -525,6 +534,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
       <div className="stage">
         <div className="map-wrap">
           <div ref={box} className="map" role="application" aria-label="Map of mapped data centers in the United States, with counties shaded by the chosen measure. The same figures are in the comparison after the map." />
+          {noMap ? <p className="map-none" role="status">This browser could not draw the map. The address search, the list of what is near it and the comparison below still work.</p> : null}
           <p className="map-key">
             <span><i className="key-rack" aria-hidden="true" />Data center</span>
             <span><i className="key-rack is-hollow" aria-hidden="true" />Being built</span>
