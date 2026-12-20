@@ -1,6 +1,12 @@
-import { test } from 'vitest';
+import { test, describe, expect, vi, onTestFinished } from 'vitest';
 import assert from 'node:assert/strict';
-import { FILES, figuresOf, judge, report } from './refresh-check.mjs';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { FILES, MAX_DROP, figuresOf, judge, main, report } from './refresh-check.mjs';
+
+vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }));
 
 const site = (id, extra = {}) => ({ id, lat: 36.1, lon: -86.7, name: null, operator: null, areaM2: 0, state: 'TN', city: null, ...extra });
 const map = (records, asOf = '2026-12-06T05:27:13Z') => ({ source: 's', osmDataAsOf: asOf, fetchedAt: 'x', count: records.length, datacenters: records });
@@ -105,4 +111,119 @@ test('every data file the site reads is covered', () => {
     'data/datacenters.json', 'public/air.json', 'public/drought.json', 'public/electricity.json',
     'public/house-prices.json', 'public/jobs.json', 'public/measures.json', 'public/output.json',
   ]);
+});
+
+describe('more cases', () => {
+  test('figuresOf: arrays keep their order, and missing values are null', () => {
+    expect(figuresOf([1, 2])).not.toBe(figuresOf([2, 1]));
+    expect(figuresOf({ a: undefined })).toBe('{"a":null}');
+    expect(figuresOf(null)).toBe('null');
+    expect(figuresOf('x')).toBe('"x"');
+  });
+
+  test('map: a list that grows is kept, however much it grows', () => {
+    const verdict = judge('map', map(hundred.slice(0, 10)), map(hundred));
+    expect(verdict.status).toBe('updated');
+    expect(verdict.detail).toMatch(/^100 running \(was 10\)\. 90 added, 0 removed, 0 edited\.$/);
+  });
+
+  test('map: a record with an id that is not text is refused, and the detail shows it', () => {
+    const verdict = judge('map', map(hundred), map([...hundred, { ...site('x'), id: 7 }]));
+    expect(verdict.status).toBe('rejected');
+    expect(verdict.detail).toMatch(/^A record has no id or no position: \{/);
+  });
+
+  test('series: a file with places that are not an object is refused', () => {
+    expect(judge('series', series(countiesOf(10)), { years: [2022, 2023], measures: [], places: 'x' }).status).toBe('rejected');
+    expect(judge('series', series(countiesOf(10)), null).status).toBe('rejected');
+  });
+
+  test('series: new years are listed in the plural, and a place that is new counts as changed', () => {
+    const before = series(countiesOf(10));
+    const after = series({ ...countiesOf(10), 99999: { v: { jobs: [1, 1, 1, 1] } } }, [2022, 2023, 2024, 2025]);
+    expect(judge('series', before, after).detail).toBe('New years: 2024, 2025. Figures differ for 11 of 11 places.');
+  });
+
+  test('the drop allowed is five in a hundred for the map and two in a hundred for a series', () => {
+    expect(MAX_DROP).toEqual({ map: 0.05, series: 0.02 });
+  });
+
+  test('report: a run with no results has no message, no trouble and an empty table', () => {
+    const { message, summary, trouble } = report([], '2026-12-14');
+    expect(message).toBeNull();
+    expect(trouble).toEqual([]);
+    expect(summary).toBe('## Data refresh, 2026-12-14\n\n| Source | Result | Detail |\n|---|---|---|\n\n');
+  });
+});
+
+describe('main', () => {
+  const real = fs.readFileSync.bind(fs);
+
+  function setup({ outcomes, committed, fetched }) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-'));
+    onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const summary = path.join(tmp, 'summary.md');
+    vi.stubEnv('RUNNER_TEMP', tmp);
+    vi.stubEnv('GITHUB_STEP_SUMMARY', summary);
+    for (const f of FILES) vi.stubEnv(`OUTCOME_${f.id.toUpperCase()}`, outcomes[f.id] ?? '');
+    vi.mocked(execFileSync).mockClear();
+    vi.mocked(execFileSync).mockImplementation((cmd, args) => {
+      if (args[0] === 'show') return JSON.stringify(committed[args[1].slice('HEAD:'.length)]);
+      return '';
+    });
+    vi.spyOn(fs, 'readFileSync').mockImplementation((file, ...rest) => (typeof file === 'string' && file in fetched ? fetched[file] : real(file, ...rest)));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    return { tmp, summary, read: (name) => real(path.join(tmp, name), 'utf8') };
+  }
+
+  const series2 = (n, value = 1) => series(countiesOf(n, value));
+
+  test('keeps what changed, puts back what did not, and writes the message, the trouble and the results', () => {
+    const run = setup({
+      outcomes: { datacenters: 'success', measures: 'failure', jobs: 'success', drought: 'success', air: 'success', electricity: 'skipped' },
+      committed: { 'data/datacenters.json': map(hundred), 'public/jobs.json': series2(100), 'public/drought.json': series2(100), 'public/air.json': series2(100) },
+      fetched: {
+        'data/datacenters.json': JSON.stringify(map([...hundred, site('way/1')])),
+        'public/jobs.json': JSON.stringify(series2(100)),
+        'public/drought.json': '{"years": [20',
+        'public/air.json': JSON.stringify(series2(50)),
+      },
+    });
+    main();
+
+    const restored = vi.mocked(execFileSync).mock.calls.filter(([, args]) => args[0] === 'checkout').map(([, args]) => args[3]);
+    expect(restored.sort()).toEqual(['public/air.json', 'public/drought.json', 'public/jobs.json', 'public/measures.json']);
+
+    expect(run.read('refresh-message.txt')).toMatch(/^Data: \d{4}-\d{2}-\d{2}\n\nData centers \(OpenStreetMap\): 101 running \(was 100\)\. 1 added, 0 removed, 0 edited\.\n$/);
+    const trouble = run.read('refresh-trouble.txt');
+    expect(trouble).toMatch(/Census measures: failed\. The fetch did not finish\./);
+    expect(trouble).toMatch(/Air quality \(EPA\): rejected\. 50 counties came back, down from 100\./);
+    expect(trouble).toMatch(/Drought \(U\.S\. Drought Monitor\): rejected\. The new file could not be read: /);
+    expect(trouble).not.toMatch(/Jobs/);
+
+    const results = JSON.parse(run.read('refresh-results.json'));
+    expect(results.checkedAt).toMatch(/Z$/);
+    expect(results.results).toEqual([
+      { id: 'datacenters', label: 'Data centers (OpenStreetMap)', status: 'updated' },
+      { id: 'measures', label: 'Census measures', status: 'failed' },
+      { id: 'jobs', label: 'Jobs and pay (BLS)', status: 'unchanged' },
+      { id: 'air', label: 'Air quality (EPA)', status: 'rejected' },
+      { id: 'drought', label: 'Drought (U.S. Drought Monitor)', status: 'rejected' },
+    ]);
+    expect(run.read('summary.md')).toMatch(/\| Jobs and pay \(BLS\) \| unchanged \| Same figures as before\. \|/);
+  });
+
+  test('a run where nothing changed writes no message and no trouble', () => {
+    const run = setup({
+      outcomes: { datacenters: 'success' },
+      committed: { 'data/datacenters.json': map(hundred) },
+      fetched: { 'data/datacenters.json': JSON.stringify(map(hundred)) },
+    });
+    vi.stubEnv('GITHUB_STEP_SUMMARY', '');
+    main();
+    expect(fs.existsSync(path.join(run.tmp, 'refresh-message.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(run.tmp, 'refresh-trouble.txt'))).toBe(false);
+    expect(fs.existsSync(run.summary)).toBe(false);
+    expect(JSON.parse(run.read('refresh-results.json')).results).toEqual([{ id: 'datacenters', label: 'Data centers (OpenStreetMap)', status: 'unchanged' }]);
+  });
 });
