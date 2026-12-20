@@ -25,7 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test "scripts/*.test.mjs"
+      - run: npm ci --no-audit --no-fund
+      - run: npx vitest run scripts
       - run: node scripts/fetch-datacenters.mjs
       - uses: actions/upload-artifact@v4
         with:
