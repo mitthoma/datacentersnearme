@@ -1,10 +1,11 @@
 import Explorer from './Explorer';
 import { datacenters, formatDate, mapDataAsOf, measureYears } from '@/lib/data';
 import { mappedByCounty } from '@/lib/mapped';
+import { toRow } from '@/lib/sites';
 
 export default function Home() {
-  // Sent to the browser as short rows to keep the page light: [lat, lon, name, operator, square metres, id, kind].
-  const rows = datacenters.map((d) => [d.lat, d.lon, d.name, d.operator, d.areaM2, d.id, d.status === 'construction' ? 2 : d.campus ? 1 : 0] as const);
+  // Sent to the browser as short rows to keep the page light.
+  const rows = datacenters.map(toRow);
   const running = datacenters.filter((d) => d.status !== 'construction').length;
   const building = datacenters.length - running;
   const count = running.toLocaleString('en-US');

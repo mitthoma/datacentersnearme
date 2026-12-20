@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, expect, test } from 'vitest';
-import { miles, within } from './near.ts';
+import { circle, miles, within } from './near.ts';
 
 const nashville = { lat: 36.1627, lon: -86.7816 };
 const memphis = { lat: 35.1495, lon: -90.049 };
@@ -44,4 +44,13 @@ describe('edge cases', () => {
   test('within: a radius of zero keeps only what sits on the spot', () => {
     expect(within([{ id: 'here', ...nashville }, { id: 'there', ...memphis }], nashville, 0).map((x) => x.id)).toEqual(['here']);
   });
+});
+
+test('circle: closed, and every point about the radius from the centre', () => {
+  const points = circle(nashville, 25, 16);
+  expect(points).toHaveLength(17);
+  expect(points[16][0]).toBeCloseTo(points[0][0], 9);
+  expect(points[16][1]).toBeCloseTo(points[0][1], 9);
+  for (const [lon, lat] of points) expect(miles(nashville, { lat, lon })).toBeCloseTo(25, 0);
+  expect(circle(nashville, 10)).toHaveLength(97);
 });

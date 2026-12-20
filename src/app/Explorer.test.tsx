@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import Explorer from './Explorer';
 import { split } from '@/lib/shards';
+import type { Row } from '@/lib/sites';
 import { MAPPED, makeFile } from '@/test/fixtures';
 
 // maplibre-gl needs WebGL, which jsdom does not have. This stand-in records
@@ -105,7 +106,6 @@ vi.mock('maplibre-gl', () => ({ default: { Map: lib.FakeMap, Popup: lib.Popup, M
 
 const { index, shards } = split(makeFile(), []);
 
-type Row = readonly [number, number, string | null, string | null, number, string, 0 | 1 | 2];
 const ROWS: Row[] = [
   [36.1627, -86.7816, 'Downtown DC', 'Op A', 5000, 'node/1', 0],
   [36.2, -86.8, null, 'Op B', 0, 'way/2', 0],
