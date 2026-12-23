@@ -1,6 +1,8 @@
 # Data Centers Near Me
 
-Type a U.S. address and see every mapped data center around it: who runs it and how big the building is. Then see how counties with data centers compare with counties without, and put any county next to any others, on sixteen measures: people and income, housing, jobs and the economy, power, and water and air. The map is shaded by whichever measure you pick.
+Type a U.S. address and get walked through what living near data centers does to people: what is around you, then noise, air and heat, your power bill, water, your home's value, and taxes and jobs. Each step says what the figures show for that address, what studies have found elsewhere, and what points the other way.
+
+Below that is every mapped data center on a map, who runs it and how big the building is, and how counties with data centers compare with counties without, and put any county next to any others, on sixteen measures: people and income, housing, jobs and the economy, power, and water and air. The map is shaded by whichever measure you pick.
 
 ## Where the data comes from
 
@@ -8,7 +10,7 @@ Locations come from [OpenStreetMap](https://www.openstreetmap.org), the public m
 
 Mappers tag data centers several ways, and the script reads all of them: buildings and equipment rooms, whole campuses drawn as industrial land, and sites being built. A campus that already has mapped buildings inside it is not counted twice. It lends its name and operator to buildings that have none. A site being built is shown on the map with its own symbol and is not counted as a running data center.
 
-Every county figure comes from a U.S. government agency or a federally funded program. The site lists each one with its source and years under "Where every number comes from". One script per source writes one file in `public/`:
+Every county figure comes from a U.S. government agency or a federally funded program. The walkthrough also quotes studies and state reports. The site lists each one with its source and years under "Where every number comes from". One script per source writes one file in `public/`:
 
 | Figures | Source | Script | Years |
 |---|---|---|---|
@@ -18,6 +20,7 @@ Every county figure comes from a U.S. government agency or a federally funded pr
 | Size of the economy | Bureau of Economic Analysis, [GDP by county](https://www.bea.gov/data/gdp/gdp-county-metro-and-other-areas) | `scripts/fetch_output.py` | 2010 to 2025 |
 | Household and business electricity prices, outage minutes | Energy Information Administration, [Form EIA-861](https://www.eia.gov/electricity/data/eia861/) | `scripts/fetch_electricity.py` | 2012 to 2025 |
 | Time in drought | [U.S. Drought Monitor](https://droughtmonitor.unl.edu/) | `scripts/fetch-drought.mjs` | 2010 to 2025 |
+| Air permits, violations, reported emissions | Environmental Protection Agency, [ECHO](https://echo.epa.gov/tools/data-downloads) | `scripts/fetch_permits.py` | current, last three years, latest yearly count |
 | Air quality | Environmental Protection Agency, [Air Quality System](https://aqs.epa.gov/aqsweb/airdata/download_files.html) | `scripts/fetch_air.py` | 2010 to 2025 |
 
 Each script's opening comment says how its figures are worked out and what they leave out. The ones that matter most:
@@ -55,6 +58,29 @@ Each row shows the middle county with mapped data centers, the middle county wit
 - **"About the same" has a rule.** A gap under a quarter of the usual spread between counties is called about the same. Anything bigger is named in words: "rose more with data centers", "lower with data centers".
 - **It can be changed.** One state instead of the country, one size, size ignored altogether, or only counties with 5 or 20 data centers.
 - **The open map is incomplete,** so some "without" counties have data centers nobody has mapped. That blurs the two groups toward each other.
+
+## The walkthrough
+
+An address is enough. Everything else is filled in and can be changed: own or rent, home value (the county's middle one), electricity use (the state's average), which topics to go through, how far around to look, and two counties to compare with (the same state, closest in size, none mapped).
+
+What each step rests on:
+
+| Step | About the address | From elsewhere |
+|---|---|---|
+| What's there | Data centers within 1, 3, 10 and 25 miles, from OpenStreetMap | |
+| Noise | Distance to the nearest | Reported sound levels, a case study's reach, Virginia's auditors |
+| Air and heat | Data centers with an EPA air permit within 10 miles, their violations and reported emissions, and the county's air quality | Health and satellite studies |
+| Power bill | What the same electricity costs in the county now against 2020, and data center capacity in the state | PJM's market monitor, the Dallas Fed, EPRI, Berkeley Lab |
+| Water | The county's time in drought | Berkeley Lab, a study of public water systems, The Dalles |
+| Home value | A study's average effect at that distance from a large data center, applied to the home value | That study, and three that found no drop |
+| Taxes and jobs | What the state's tax break cost, per resident, and data center jobs in the county | Good Jobs First, Virginia's auditors |
+
+- **Both sides are always on the page.** Every topic shows findings of harm and findings that go the other way. A test fails if a topic loses either.
+- **Every source says what kind it is:** government, research paper, preprint, industry-paid and so on. Several are preprints that nobody has formally reviewed.
+- **The findings are typed in, not fetched.** They are in `src/lib/impact/evidence.ts`, each with its source. State figures from published tables are in `src/lib/impact/states.ts`, and a test holds them to the totals the tables print.
+- **Home value is a study's average, not an appraisal.** The study covered data centers of 100,000 square feet or more, so the distance used is to the nearest mapped building that size. Past three miles no figure is given, because the study found none it could be sure of.
+- **The power bill step shows the whole rise in price,** whatever caused it, and says so.
+- **Permits are what states report to the EPA.** Some report every generator, others only large sources. No permit nearby does not mean no generators. Where the EPA only knows a site's town or ZIP code, no distance is given.
 
 ## How a comparison works
 
@@ -103,7 +129,7 @@ npm run data                                         # refresh data/datacenters.
 CENSUS_API_KEY=... node scripts/fetch-measures.mjs   # refresh public/measures.json (free key from api.census.gov)
 node scripts/fetch-drought.mjs                       # refresh public/drought.json
 pip install openpyxl==3.1.5 xlrd==2.0.2             # for the Python scripts below
-for s in electricity jobs house_prices output air; do python3 scripts/fetch_$s.py; done
+for s in electricity jobs house_prices output air permits; do python3 scripts/fetch_$s.py; done
 ```
 
 ## How the data stays current
