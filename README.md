@@ -72,7 +72,7 @@ What each step rests on:
 | Air and heat | Data centers with an EPA air permit within 10 miles, their violations and reported emissions, and the county's air quality | Health and satellite studies |
 | Power bill | What the same electricity costs in the county now against 2020, and data center capacity in the state | PJM's market monitor, the Dallas Fed, EPRI, Berkeley Lab |
 | Water | The county's time in drought | Berkeley Lab, a study of public water systems, The Dalles |
-| Home value | A study's average effect at that distance from a large data center, applied to the home value | That study, and three that found no drop |
+| Home value | A study's average effect at that distance from a large data center, applied to the home value | That study with its margin of error, and four that found no drop |
 | Taxes and jobs | What the state's tax break cost, per resident, and data center jobs in the county | Good Jobs First, Virginia's auditors |
 
 - **Both sides are always on the page.** Every topic shows findings of harm and findings that go the other way. A test fails if a topic loses either.

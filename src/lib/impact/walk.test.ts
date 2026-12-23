@@ -19,11 +19,12 @@ describe('nearTo', () => {
   test('names the nearest, and the nearest building big enough for the price study', () => {
     expect(near.nearest?.id).toBe('node/0.5');
     expect(near.nearestLarge?.id).toBe('node/2');
+    expect(near.largeAround).toBe(1);
   });
 
   test('a site being built is never the nearest running one, and an empty map has none', () => {
     expect(nearTo([north(1, { kind: 2 })], HERE).nearest).toBeNull();
-    expect(nearTo([], HERE)).toMatchObject({ nearest: null, nearestLarge: null, dots: [] });
+    expect(nearTo([], HERE)).toMatchObject({ nearest: null, nearestLarge: null, largeAround: 0, dots: [] });
   });
 });
 
@@ -65,8 +66,9 @@ describe('billFor', () => {
 });
 
 test('homeBand is the study’s band, and nothing past three miles or with nothing large mapped', () => {
-  expect(homeBand(1)).toEqual({ within: 1, low: -7.2, high: -7.2 });
-  expect(homeBand(1.01)).toEqual({ within: 3, low: -2.7, high: -1.1 });
+  expect(homeBand(1)?.change).toBe(-7.2);
+  expect(homeBand(1.01)?.change).toBe(-1.9);
+  expect(homeBand(3)?.change).toBe(-2.7);
   expect(homeBand(3.01)).toBeNull();
   expect(homeBand(null)).toBeNull();
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isFigure, shortName, type MeasuresFile } from '@/lib/compare';
-import { FINDINGS, HOME_STUDY, NOISE_REACH_MILES, PJM_COST, SOUND_LEVELS, findingsFor, type Finding, type Source, type Topic } from '@/lib/impact/evidence';
+import { FINDINGS, HOME_ALONE_MILES, HOME_STUDY, NOISE_REACH_MILES, PJM_COST, SOUND_LEVELS, findingsFor, type Finding, type Source, type Topic } from '@/lib/impact/evidence';
 import { PERMIT_MILES, SIZE_WORDS, permitPage, permitsNear, type PermitsFile } from '@/lib/impact/permits';
 import { EIA_USE, EPRI_CAPACITY, STATE_FACTS, TAX_TABLE } from '@/lib/impact/states';
 import { RINGS, TOPIC_ORDER, billFor, hearable, homeBand, nearTo, newest, ringScale, topicsFor, type Near } from '@/lib/impact/walk';
@@ -34,7 +34,7 @@ const whole = (n: number) => Math.round(n).toLocaleString('en-US');
 const dollars = (n: number) => `$${whole(Math.abs(n))}`;
 /** A worked-out amount, to the nearest hundred, so it does not look more exact than it is. */
 const roughly = (n: number) => dollars(Math.round(n / 100) * 100);
-const money = (millions: number) => (millions >= 1000 ? `$${Number((millions / 1000).toFixed(1))} billion` : `$${Number(millions.toFixed(1))} million`);
+const money = (millions: number) => (millions >= 1000 ? `$${Number((millions / 1000).toFixed(1))} billion` : millions < 1 ? dollars(millions * 1_000_000) : `$${Number(millions.toFixed(1))} million`);
 const far = (n: number) => (n < 0.1 ? 'under 0.1 miles' : n < 10 ? `${n.toFixed(1)} miles` : `${whole(n)} miles`);
 const plural = (n: number, one: string, many = `${one}s`) => `${whole(n)} ${n === 1 ? one : many}`;
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
@@ -225,14 +225,14 @@ export default function Walk({ origin, places, file, fips, permits, against }: P
       ? `${drought.value.toFixed(0)}% of ${county} was in drought on the average week of the last five years. Nationally it was ${usDrought ? `${usDrought.value.toFixed(0)}%` : 'not published'}.`
       : file ? `There is no drought figure for ${county}.` : 'Loading county figures.',
     home: band
-      ? `Homes this close to a large data center sold for ${band.low === band.high ? `${Math.abs(band.low)}%` : `${Math.abs(band.high)}% to ${Math.abs(band.low)}%`} less in the biggest study so far.`
+      ? `Homes this close to a new large data center sold for about ${Math.abs(band.change)}% less, in a ${HOME_STUDY.year} study of 346 of them.${band.best >= 0 ? ' At this distance it can’t rule out no effect at all.' : ''}`
       : large !== null
-        ? `The nearest large one on the map is ${far(large)} away. Past 3 miles, the biggest study found no effect it could be sure of.`
+        ? `The nearest large one on the map is ${far(large)} away. Past 3 miles, a ${HOME_STUDY.year} study found no effect it could be sure of.`
         : 'No large data center is on the open map.',
     taxes: tax === 'unpublished'
       ? `${sentence(stateName)} gives data centers a sales tax break and does not publish what it costs.`
       : tax
-        ? `${sentence(stateName)} gave up ${money(tax.millions)} in taxes on data centers in ${tax.year}${people ? `, about ${dollars((tax.millions * 1_000_000) / people.value)} for every resident` : ''}.`
+        ? `${sentence(stateName)} gave up ${tax.property ? 'more than ' : ''}${money(tax.millions)}${tax.to ? ` to ${money(tax.to)}` : ''} in ${tax.property ? 'property taxes on four companies’ data centers' : 'taxes on data centers'} ${tax.since ? `from ${tax.since} to` : 'in'} ${tax.year}${people && !tax.to && tax.millions >= 5 ? `, about ${dollars((tax.millions * 1_000_000) / people.value)} for every resident` : ''}.`
         : `The source used here has no cost for a data center tax break in ${stateName}.`,
   };
 
@@ -328,12 +328,13 @@ export default function Walk({ origin, places, file, fips, permits, against }: P
       <>
         {band && worth !== null ? (
           <p className="tally">
-            <b>{band.low === band.high ? null : <><i>−{roughly(loss(band.high)!)}</i> to </>}<i>−{roughly(loss(band.low)!)}</i></b>
-            <span>{owns ? 'on a home like yours' : 'on a typical home here'}, if it followed the study’s average. {far(large!)} to the nearest large one, {dollars(worth)} home.</span>
+            <b><i>−{roughly(loss(band.change)!)}</i></b>
+            <span>{owns ? 'on a home like yours' : 'on a typical home here'}, if it followed the study’s average. The study’s margin of error runs from {band.best >= 0 ? 'no loss at all' : `−${roughly(loss(band.best)!)}`} to −{roughly(loss(band.worst)!)}. {far(large!)} to the nearest large one, {dollars(worth)} home.</span>
           </p>
         ) : null}
         <p className="fine">
-          Not an appraisal. It applies an average from <a href={HOME_STUDY.url}>{HOME_STUDY.name}</a> to {worthTyped === null ? `the middle home value in ${county}` : 'the value you gave'}. The study covered data centers of 100,000 square feet or more, so distance here is to the nearest building that size on the map.
+          Not an appraisal. It applies an average from <a href={HOME_STUDY.url}>{HOME_STUDY.name}</a> to {worthTyped === null ? `the middle home value in ${county}` : 'the value you gave'}. The study covered data centers of 100,000 square feet or more, so distance here is to the nearest building that size on the map. If it was already there when homes were last priced, that price already reflects it.
+          {band && near.largeAround > 1 ? ` The study’s figures are for the first large one in an area. The map has ${whole(near.largeAround)} within ${HOME_ALONE_MILES} miles here, and the study found that later ones take off less.` : ''}
           {owns ? '' : ' It looked at sale prices, not rents. No study here covers rent.'}
         </p>
         <Evidence topic="home" />
@@ -344,7 +345,7 @@ export default function Walk({ origin, places, file, fips, permits, against }: P
         {hosting ? (
           <p>{county} has <b>{hosting.value.toFixed(1)}</b> data center industry jobs for every 1,000 private jobs, as of {hosting.year}.</p>
         ) : null}
-        <p className="fine">Tax figures are the state’s own, collected by <a href={TAX_TABLE.url}>{TAX_TABLE.name}</a>. Some include local taxes and some are forecasts, so they do not line up exactly from state to state.{facts?.code === 'GA' ? ' Georgia’s auditors put the state’s own share at $474 million for 2025.' : ''}</p>
+        <p className="fine">Tax figures are the state’s own, collected by <a href={TAX_TABLE.url}>{TAX_TABLE.name}</a>. Some include local taxes and some are forecasts, so they do not line up exactly from state to state. Many of the years are budget years.{facts?.code === 'GA' ? <> A <a href="https://www.audits2.ga.gov/wp-content/uploads/2025/12/Data-Center-Tax-Exemption-Summary-Revised.pdf">report for Georgia’s auditors</a> put the state’s own share at $474 million for 2025.</> : null}</p>
         <Evidence topic="taxes" />
       </>
     ),
