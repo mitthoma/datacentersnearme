@@ -38,7 +38,7 @@ County outlines are the Census Bureau's cartographic boundaries, by way of the `
 
 **There is no water-use measure, on purpose.** The last federal count of water use by county is for 2015. The newer federal figures are modelled by watershed, not county, and stop in 2020. Neither says anything about the years data centers became a water story. Drought is the honest stand-in: it shows how dry a place has been, which is where water use matters most.
 
-Addresses are turned into map points, and matched to a county, by the U.S. Census Bureau's public geocoder. This site does not store them. "Use my location" never leaves the browser.
+Addresses are turned into map points, and matched to a county, by the U.S. Census Bureau's public geocoder. This site sends the address there and does not save it. "Use my location" skips that lookup, and the browser works out what is near. Either way, the base map comes from OpenFreeMap, which gets requests for the area on screen.
 
 ## Counties with data centers, against counties without
 

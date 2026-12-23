@@ -4,31 +4,31 @@ import { expect, test } from '@playwright/test';
 // Each caller is new, so the rate limit of one test never trips another, on either screen size.
 const caller = () => ({ 'x-forwarded-for': `test-${randomUUID()}` });
 
-test.describe('GET /api/geocode', () => {
+test.describe('POST /api/geocode', () => {
   test('refuses an address that is too short or too long, without caching', async ({ request }) => {
     const headers = caller();
     for (const q of ['', '1234', 'x'.repeat(201)]) {
-      const res = await request.get(`/api/geocode?q=${encodeURIComponent(q)}`, { headers });
+      const res = await request.post('/api/geocode', { headers, data: { address: q } });
       expect(res.status()).toBe(400);
       expect(await res.json()).toEqual({ error: 'invalid_address' });
       expect(res.headers()['cache-control']).toBe('no-store');
     }
-    const none = await request.get('/api/geocode', { headers });
+    const none = await request.post('/api/geocode', { headers });
     expect(none.status()).toBe(400);
   });
 
   test('twenty lookups a minute from one caller, then 429 with Retry-After', async ({ request }) => {
     const headers = caller();
-    for (let i = 0; i < 20; i++) expect((await request.get('/api/geocode?q=x', { headers })).status()).toBe(400);
-    const res = await request.get('/api/geocode?q=x', { headers });
+    for (let i = 0; i < 20; i++) expect((await request.post('/api/geocode', { headers, data: { address: 'x' } })).status()).toBe(400);
+    const res = await request.post('/api/geocode', { headers, data: { address: 'x' } });
     expect(res.status()).toBe(429);
     expect(res.headers()['retry-after']).toBe('60');
     expect(await res.json()).toEqual({ error: 'slow_down' });
-    expect((await request.get('/api/geocode?q=x', { headers: caller() })).status(), 'another caller is not slowed').toBe(400);
+    expect((await request.post('/api/geocode', { headers: caller(), data: { address: 'x' } })).status(), 'another caller is not slowed').toBe(400);
   });
 
-  test('only GET is answered', async ({ request }) => {
-    const res = await request.post('/api/geocode?q=1%20Public%20Square', { headers: caller() });
+  test('only POST is answered, so an address never has to go in a web address', async ({ request }) => {
+    const res = await request.get('/api/geocode?q=1%20Public%20Square', { headers: caller() });
     expect(res.status()).toBe(405);
   });
 });

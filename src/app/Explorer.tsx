@@ -516,7 +516,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf, permitTotals }: Pr
     if (query.trim().length < 5 || status === 'busy') return;
     setStatus('busy');
     try {
-      const res = await fetch(`/api/geocode?q=${encodeURIComponent(query.trim())}`, { cache: 'no-store' });
+      const res = await fetch('/api/geocode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address: query.trim() }), cache: 'no-store' });
       const body = await res.json().catch(() => null);
       if (res.ok && typeof body?.lat === 'number') {
         settle({ lat: body.lat, lon: body.lon, label: body.address, county: typeof body.county === 'string' ? body.county : null });

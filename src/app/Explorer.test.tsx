@@ -282,7 +282,9 @@ describe('Explorer: finding what is near', () => {
     const { user } = show();
     await figuresLoaded();
     await user.type(screen.getByRole('textbox', { name: 'U.S. street address' }), ' 1 Public Square, Nashville, TN {Enter}');
-    expect(fetch).toHaveBeenCalledWith('/api/geocode?q=1%20Public%20Square%2C%20Nashville%2C%20TN', { cache: 'no-store' });
+    expect(fetch).toHaveBeenCalledWith('/api/geocode', expect.objectContaining({ method: 'POST', body: JSON.stringify({ address: '1 Public Square, Nashville, TN' }) }));
+    expect(fetch.mock.calls.some(([u]) => String(u).includes('Public')), 'the address is in no web address the page asks for').toBe(false);
+    expect(window.location.href).not.toContain('Public');
     const count = await screen.findByText(/mapped within 25 miles of 1 PUBLIC SQ, NASHVILLE, TN, 37201/);
     expect(count).toHaveTextContent('4 mapped within 25 miles');
     const items = within(document.querySelector('.results ol') as HTMLElement).getAllByRole('button');

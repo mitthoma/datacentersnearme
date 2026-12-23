@@ -28,8 +28,8 @@ export const NASHVILLE: Geocode = { address: '1 PUBLIC SQ, NASHVILLE, TN, 37201'
 /** Answers the page's address lookups without calling the Census Bureau. */
 export async function answerLookups(page: Page, reply: Geocode | { status: number }) {
   const asked: string[] = [];
-  await page.route('**/api/geocode?**', (route) => {
-    asked.push(new URL(route.request().url()).searchParams.get('q') ?? '');
+  await page.route('**/api/geocode', (route) => {
+    asked.push((route.request().postDataJSON() as { address?: string } | null)?.address ?? '');
     return 'status' in reply ? route.fulfill({ status: reply.status, json: { error: 'x' } }) : route.fulfill({ json: reply });
   });
   return asked;

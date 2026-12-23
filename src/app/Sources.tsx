@@ -55,7 +55,7 @@ export default function Sources({ file, mapDataAsOf }: { file: MeasuresFile; map
             </tr>
             <tr>
               <th scope="row">Address lookup</th>
-              <td>Turns an address into a point and names its county. The address is passed on and not kept.</td>
+              <td>Turns an address into a point and names its county. The address is sent to the Census Bureau, and this site doesn’t save it.</td>
               <td><a href="https://geocoding.geo.census.gov/geocoder/">U.S. Census Bureau geocoder</a></td>
               <td>Current</td>
             </tr>

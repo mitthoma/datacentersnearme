@@ -9,8 +9,8 @@ async function load(): Promise<Route> {
 }
 
 const ask = (route: Route, q: string | null, ip = '203.0.113.7') => {
-  const url = q === null ? 'http://localhost/api/geocode' : `http://localhost/api/geocode?q=${encodeURIComponent(q)}`;
-  return route.GET(new Request(url, { headers: ip ? { 'x-forwarded-for': ip } : {} }));
+  const body = JSON.stringify(q === null ? {} : { address: q });
+  return route.POST(new Request('http://localhost/api/geocode', { method: 'POST', body, headers: ip ? { 'x-forwarded-for': ip } : {} }));
 };
 
 const match = (extra: Record<string, unknown> = {}) => ({
@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', census);
 });
 
-describe('GET /api/geocode', () => {
+describe('POST /api/geocode', () => {
   test('runs on Node and is never cached', async () => {
     const route = await load();
     expect(route.runtime).toBe('nodejs');
@@ -80,6 +80,21 @@ describe('GET /api/geocode', () => {
     census.mockImplementation(async () => Response.json(match()));
     expect((await ask(route, '12345')).status).toBe(200);
     expect((await ask(route, 'x'.repeat(200))).status).toBe(200);
+  });
+
+  test('a body that is not JSON, or an address that is not text, is refused', async () => {
+    const route = await load();
+    for (const body of ['', 'not json', 'null', '{"address":12345}', '["1 Public Square"]']) {
+      const res = await route.POST(new Request('http://localhost/api/geocode', { method: 'POST', body }));
+      expect(res.status, body).toBe(400);
+    }
+    expect(census).not.toHaveBeenCalled();
+  });
+
+  test('an address in the web address is not read', async () => {
+    const res = await (await load()).POST(new Request('http://localhost/api/geocode?q=1%20Public%20Square', { method: 'POST', body: '{}' }));
+    expect(res.status).toBe(400);
+    expect(census).not.toHaveBeenCalled();
   });
 
   test('no match is a 404', async () => {
