@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Compare from './Compare';
@@ -11,6 +11,7 @@ import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/col
 import { change, figureOf, format, formatChange, formatFigure, formatTick, groupOf, periodFor, shadeCuts, type MeasuresFile } from '@/lib/compare';
 import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { circle, within } from '@/lib/near';
+import { useHydrated } from '@/lib/hydrated';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
 import { assemble, needed, type Index, type Shard } from '@/lib/shards';
 import { footprint, fromRow, siteName, siteSize, type Row, type Site } from '@/lib/sites';
@@ -117,7 +118,9 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const [wanted, setView] = useState<View>(DEFAULT_VIEW);
   const [settled, setSettled] = useState<{ file: MeasuresFile; view: View } | null>(null);
   const settledNow = useRef(settled);
-  settledNow.current = settled;
+  useLayoutEffect(() => {
+    settledNow.current = settled;
+  }, [settled]);
   const view = settled?.view ?? wanted;
   const file = settled?.file ?? null;
   const waiting = settled !== null && settled.view !== wanted;
@@ -205,10 +208,12 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   }, [whole, complete, wanted, have]);
 
   // A comparison lives in the address bar, so a link opens exactly what its sender saw.
-  useEffect(() => {
-    setView(fromQuery(window.location.search));
+  // It is read once the page is live in the browser; the server has no address bar.
+  const hydrated = useHydrated();
+  if (hydrated && !started) {
     setStarted(true);
-  }, []);
+    setView(fromQuery(window.location.search));
+  }
   useEffect(() => {
     if (!started) return;
     const q = toQuery(wanted);
@@ -248,86 +253,90 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
 
   // What a click on the map needs to know, kept current without rebuilding the map.
   const current = useRef({ view, file, measure, figure, say, mapped, patch, latest, fromYear: years[fromIdx] });
-  current.current = { view, file, measure, figure, say, mapped, patch, latest, fromYear: years[fromIdx] };
+  useLayoutEffect(() => {
+    current.current = { view, file, measure, figure, say, mapped, patch, latest, fromYear: years[fromIdx] };
+  });
 
+  // The map library arrives on its own, and the map is built as soon as it lands.
+  // A browser with no WebGL makes the build throw; that is caught here and the rest of the page carries on.
   useEffect(() => {
     let live = true;
+    let made: MapLibreMap | null = null;
     loadMapLibrary()
-      .then((lib) => live && setMaplibregl(() => lib))
+      .then((lib) => {
+        if (!live || !box.current) return;
+        let m: MapLibreMap;
+        try {
+          m = new lib.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
+        } catch {
+          // The map library throws when the browser has no WebGL. Left alone, that error takes the whole explorer down with it.
+          setNoMap(true);
+          return;
+        }
+        m.addControl(new lib.NavigationControl({ visualizePitch: true }), 'top-right');
+        m.on('load', () => {
+          const point = (p: Site) => ({ type: 'Feature' as const, properties: { id: p.id, title: siteName(p), size: siteSize(p.areaM2, p.kind) }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
+          m.addSource('underway', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 2).map(point) } });
+          m.addSource('points', { type: 'geojson', cluster: true, clusterMaxZoom: 7, clusterRadius: 42, data: { type: 'FeatureCollection', features: places.filter((p) => p.kind !== 2).map(point) } });
+          m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 0).map((p) => ({ type: 'Feature', properties: { id: p.id, title: siteName(p), size: siteSize(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: footprint(p.lat, p.lon, p.areaM2) } })) } });
+          m.addSource('ring', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+          m.addLayer({ id: 'ring', type: 'line', source: 'ring', paint: { 'line-color': '#ece8e1', 'line-width': 1.2, 'line-dasharray': [2, 3], 'line-opacity': 0.7 } });
+          // Data centers are drawn as a small server-rack tile. Where several sit close together at a distance, one disc carries the count.
+          m.addImage('rack', rackIcon(false), { pixelRatio: 2 });
+          m.addImage('rack-building', rackIcon(true), { pixelRatio: 2 });
+          m.addLayer({ id: 'underway', type: 'symbol', source: 'underway', minzoom: 5, maxzoom: 13, layout: { 'icon-image': 'rack-building', 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 8, 0.85, 12, 1.05] } });
+          m.addLayer({ id: 'cluster-glow', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#c9beff', 'circle-opacity': 0.35, 'circle-blur': 0.6, 'circle-radius': ['step', ['get', 'point_count'], 21, 10, 25, 50, 31, 150, 38] } });
+          m.addLayer({ id: 'clusters', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#ece8e1', 'circle-stroke-color': '#08080a', 'circle-stroke-width': 1.5, 'circle-radius': ['step', ['get', 'point_count'], 13, 10, 16, 50, 21, 150, 27] } });
+          m.addLayer({ id: 'cluster-count', type: 'symbol', source: 'points', filter: ['has', 'point_count'], layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': ['step', ['get', 'point_count'], 12, 50, 13, 150, 15], 'text-allow-overlap': true }, paint: { 'text-color': '#08080a', 'text-halo-color': '#08080a', 'text-halo-width': 0.3 } });
+          m.addLayer({ id: 'points', type: 'symbol', source: 'points', filter: ['!', ['has', 'point_count']], maxzoom: 13, layout: { 'icon-image': 'rack', 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 3, 0.62, 8, 0.9, 12, 1.1] } });
+          m.addLayer({ id: 'columns', type: 'fill-extrusion', source: 'columns', minzoom: 9.5, paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 60, '#a4ebff', 400, '#c9beff', 900, '#ffd6e9'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.86 } });
+          for (const layer of ['points', 'underway', 'columns']) {
+            m.on('click', layer, (e) => {
+              const f = e.features?.[0];
+              if (!f) return;
+              const p = f.properties as { id: string; title: string; size: string };
+              const node = document.createElement('div');
+              const title = document.createElement('strong');
+              title.textContent = p.title;
+              const size = document.createElement('span');
+              size.textContent = p.size;
+              const link = document.createElement('a');
+              link.href = `https://www.openstreetmap.org/${p.id}`;
+              link.textContent = 'See it on OpenStreetMap';
+              node.append(title, size, link);
+              new lib.Popup({ closeButton: false, maxWidth: '260px' }).setLngLat(e.lngLat).setDOMContent(node).addTo(m);
+            });
+            m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
+            m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
+          }
+          // A click on a count zooms in until it breaks apart.
+          m.on('click', 'clusters', (e) => {
+            const f = e.features?.[0];
+            if (!f || f.geometry.type !== 'Point') return;
+            const centre = f.geometry.coordinates as [number, number];
+            (m.getSource('points') as GeoJSONSource)
+              .getClusterExpansionZoom(f.properties?.cluster_id as number)
+              .then((zoom) => m.easeTo({ center: centre, zoom: Math.min(zoom + 0.4, 12) }))
+              .catch(() => m.easeTo({ center: centre, zoom: m.getZoom() + 2 }));
+          });
+          m.on('mouseenter', 'clusters', () => (m.getCanvas().style.cursor = 'pointer'));
+          m.on('mouseleave', 'clusters', () => (m.getCanvas().style.cursor = ''));
+          setReady(true);
+        });
+        made = m;
+        map.current = m;
+        setMaplibregl(() => lib);
+      })
       .catch(() => {}); // no map, but the address search and the comparison still work
     return () => {
       live = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!box.current || !maplibregl) return;
-    let m: MapLibreMap;
-    try {
-      m = new maplibregl.Map({ container: box.current, style: STYLE, center: [-96.5, 38.6], zoom: 3.4, pitch: 40, attributionControl: { compact: true } });
-    } catch {
-      // The map library throws when the browser has no WebGL. Left alone, that error takes the whole explorer down with it.
-      setNoMap(true);
-      return;
-    }
-    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
-    m.on('load', () => {
-      const point = (p: Site) => ({ type: 'Feature' as const, properties: { id: p.id, title: siteName(p), size: siteSize(p.areaM2, p.kind) }, geometry: { type: 'Point' as const, coordinates: [p.lon, p.lat] } });
-      m.addSource('underway', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 2).map(point) } });
-      m.addSource('points', { type: 'geojson', cluster: true, clusterMaxZoom: 7, clusterRadius: 42, data: { type: 'FeatureCollection', features: places.filter((p) => p.kind !== 2).map(point) } });
-      m.addSource('columns', { type: 'geojson', data: { type: 'FeatureCollection', features: places.filter((p) => p.kind === 0).map((p) => ({ type: 'Feature', properties: { id: p.id, title: siteName(p), size: siteSize(p.areaM2), height: Math.min(900, 60 + Math.sqrt(p.areaM2 || 2500) * 2.2) }, geometry: { type: 'Polygon', coordinates: footprint(p.lat, p.lon, p.areaM2) } })) } });
-      m.addSource('ring', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      m.addLayer({ id: 'ring', type: 'line', source: 'ring', paint: { 'line-color': '#ece8e1', 'line-width': 1.2, 'line-dasharray': [2, 3], 'line-opacity': 0.7 } });
-      // Data centers are drawn as a small server-rack tile. Where several sit close together at a distance, one disc carries the count.
-      m.addImage('rack', rackIcon(false), { pixelRatio: 2 });
-      m.addImage('rack-building', rackIcon(true), { pixelRatio: 2 });
-      m.addLayer({ id: 'underway', type: 'symbol', source: 'underway', minzoom: 5, maxzoom: 13, layout: { 'icon-image': 'rack-building', 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.6, 8, 0.85, 12, 1.05] } });
-      m.addLayer({ id: 'cluster-glow', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#c9beff', 'circle-opacity': 0.35, 'circle-blur': 0.6, 'circle-radius': ['step', ['get', 'point_count'], 21, 10, 25, 50, 31, 150, 38] } });
-      m.addLayer({ id: 'clusters', type: 'circle', source: 'points', filter: ['has', 'point_count'], paint: { 'circle-color': '#ece8e1', 'circle-stroke-color': '#08080a', 'circle-stroke-width': 1.5, 'circle-radius': ['step', ['get', 'point_count'], 13, 10, 16, 50, 21, 150, 27] } });
-      m.addLayer({ id: 'cluster-count', type: 'symbol', source: 'points', filter: ['has', 'point_count'], layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Regular'], 'text-size': ['step', ['get', 'point_count'], 12, 50, 13, 150, 15], 'text-allow-overlap': true }, paint: { 'text-color': '#08080a', 'text-halo-color': '#08080a', 'text-halo-width': 0.3 } });
-      m.addLayer({ id: 'points', type: 'symbol', source: 'points', filter: ['!', ['has', 'point_count']], maxzoom: 13, layout: { 'icon-image': 'rack', 'icon-allow-overlap': true, 'icon-size': ['interpolate', ['linear'], ['zoom'], 3, 0.62, 8, 0.9, 12, 1.1] } });
-      m.addLayer({ id: 'columns', type: 'fill-extrusion', source: 'columns', minzoom: 9.5, paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 60, '#a4ebff', 400, '#c9beff', 900, '#ffd6e9'], 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.86 } });
-      for (const layer of ['points', 'underway', 'columns']) {
-        m.on('click', layer, (e) => {
-          const f = e.features?.[0];
-          if (!f) return;
-          const p = f.properties as { id: string; title: string; size: string };
-          const node = document.createElement('div');
-          const title = document.createElement('strong');
-          title.textContent = p.title;
-          const size = document.createElement('span');
-          size.textContent = p.size;
-          const link = document.createElement('a');
-          link.href = `https://www.openstreetmap.org/${p.id}`;
-          link.textContent = 'See it on OpenStreetMap';
-          node.append(title, size, link);
-          new maplibregl.Popup({ closeButton: false, maxWidth: '260px' }).setLngLat(e.lngLat).setDOMContent(node).addTo(m);
-        });
-        m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'));
-        m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''));
-      }
-      // A click on a count zooms in until it breaks apart.
-      m.on('click', 'clusters', (e) => {
-        const f = e.features?.[0];
-        if (!f || f.geometry.type !== 'Point') return;
-        const centre = f.geometry.coordinates as [number, number];
-        (m.getSource('points') as GeoJSONSource)
-          .getClusterExpansionZoom(f.properties?.cluster_id as number)
-          .then((zoom) => m.easeTo({ center: centre, zoom: Math.min(zoom + 0.4, 12) }))
-          .catch(() => m.easeTo({ center: centre, zoom: m.getZoom() + 2 }));
-      });
-      m.on('mouseenter', 'clusters', () => (m.getCanvas().style.cursor = 'pointer'));
-      m.on('mouseleave', 'clusters', () => (m.getCanvas().style.cursor = ''));
-      setReady(true);
-    });
-    map.current = m;
-    return () => {
-      m.remove();
+      if (!made) return;
+      made.remove();
       map.current = null;
       setReady(false);
       setLayered(false);
     };
-  }, [places, maplibregl]);
+  }, [places]);
 
   // County outlines go under the map's own labels, so place names stay readable over the shading.
   useEffect(() => {
@@ -422,9 +431,11 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
 
   // A searched address picks its county.
   const originCounty = useMemo(() => (origin ? (origin.county ?? (shapes ? (countyAt(shapes, origin.lat, origin.lon)?.fips ?? null) : null)) : null), [origin, shapes]);
-  useEffect(() => {
-    if (originCounty) setView((v) => withHome(v, originCounty));
-  }, [originCounty]);
+  const [homedTo, setHomedTo] = useState<string | null>(null);
+  if (originCounty && originCounty !== homedTo) {
+    setHomedTo(originCounty);
+    setView((v) => withHome(v, originCounty));
+  }
 
   // A county picked any other way (by name, from a link, on the map) is brought into view.
   useEffect(() => {

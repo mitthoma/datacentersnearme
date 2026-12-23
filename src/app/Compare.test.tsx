@@ -2,6 +2,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { renderToString } from 'react-dom/server';
 import Compare from './Compare';
 import type { MeasuresFile } from '@/lib/compare';
 import { DEFAULT_VIEW, fromQuery, type Saved, type View } from '@/lib/saved';
@@ -96,6 +97,12 @@ describe('Compare, before a county is picked', () => {
     await user.click(within(list).getByRole('button', { name: 'Remove Davidson: income' }));
     expect(within(list).queryByRole('button', { name: 'Davidson: income' })).toBeNull();
     expect(JSON.parse(window.localStorage.getItem(KEY) ?? '[]').map((s: Saved) => s.name)).toEqual(['Shelby: power']);
+  });
+
+  test('the server render leaves saved comparisons out, so the first browser render matches it', () => {
+    saved([{ name: 'Davidson: income', query: 'county=47037', savedAt: '2026-12-01T00:00:00Z' }]);
+    const html = renderToString(<Compare file={file} mapped={MAPPED} view={DEFAULT_VIEW} nearby={[]} radius={25} onView={() => {}} onReplace={() => {}} />);
+    expect(html).not.toContain('Davidson: income');
   });
 });
 

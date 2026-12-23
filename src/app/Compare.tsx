@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import MeasureBar from './MeasureBar';
 import LineChart, { type Line } from './LineChart';
 import { HOME_COLOR, NATION_DASH, REFERENCE_COLOR, SERIES_COLORS, STATE_DASH } from '@/lib/colors';
 import { byTopic, change, format, formatChange, isDifference, periodFor, peersFor, relative, shortName, type MeasuresFile } from '@/lib/compare';
+import { useHydrated } from '@/lib/hydrated';
 import { fromQuery, readSaved, toQuery, writeSaved, type Saved, type View } from '@/lib/saved';
 
 interface Props {
@@ -62,10 +63,18 @@ function CountyPicker({ file, exclude, label, onPick }: { file: MeasuresFile; ex
 }
 
 export default function Compare({ file, mapped, view, nearby, radius, onView, onReplace }: Props) {
-  const [saved, setSaved] = useState<Saved[]>([]);
+  // Saved comparisons live on this device, so they are read once the page is live in the browser.
+  const hydrated = useHydrated();
+  const [stored, setSaved] = useState<Saved[] | null>(null);
+  if (hydrated && stored === null) setSaved(readSaved());
+  const saved = stored ?? [];
+  // A note about the last save or copy is about that comparison. A new view clears it.
   const [note, setNote] = useState('');
-  useEffect(() => setSaved(readSaved()), []);
-  useEffect(() => setNote(''), [view]);
+  const [noteFor, setNoteFor] = useState(view);
+  if (noteFor !== view) {
+    setNoteFor(view);
+    setNote('');
+  }
 
   const { years, measures, places } = file;
   const measure = measures.find((m) => m.id === view.measure) ?? measures[0];
