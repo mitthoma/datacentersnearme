@@ -3,12 +3,16 @@
     python3 -m unittest test_scripts.py
 """
 
+import json
+import os
+import tempfile
 import unittest
 
 from common import figure, number, rebase, squash
 from fetch_electricity import average, column, price, utility_id, whole_bill
 from fetch_jobs import hosting, per_thousand, place as jobs_place, totals
 from fetch_output import place as output_place
+from fetch_permits import emissions, is_data_center, is_rough, located, permit_holders, same_records, size_class
 
 
 class Shared(unittest.TestCase):
@@ -87,6 +91,65 @@ class Output(unittest.TestCase):
         self.assertEqual([output_place(' "00000"'), output_place('"47000"'), output_place('47037')], ['US', '47', '47037'])
         # A Virginia city and county published as one figure, a region, and a territory.
         self.assertEqual([output_place('51901'), output_place('91000'), output_place('72001')], [None, None, None])
+
+
+class Permits(unittest.TestCase):
+    def test_a_data_center_is_known_by_its_code_or_its_name(self):
+        self.assertTrue(is_data_center('VANTAGE VA2', '518210'))
+        self.assertTrue(is_data_center('ACME', '541511 518210'))
+        self.assertTrue(is_data_center('Mesa Data Center', '551114'))
+        self.assertTrue(is_data_center('QTS DATACENTERS', ''))
+        self.assertFalse(is_data_center('Data Centered Dry Cleaning', '812320'))
+        self.assertFalse(is_data_center('Quarry', '5182101'))
+
+    def test_size_classes(self):
+        self.assertEqual(size_class('Major Emissions'), 'major')
+        self.assertEqual(size_class('Synthetic Minor Emissions'), 'synthetic minor')
+        self.assertEqual(size_class('Minor Emissions'), 'minor')
+        self.assertIsNone(size_class('Unknown'))
+
+    @staticmethod
+    def permit(**over):
+        return {'REGISTRY_ID': '1', 'FACILITY_NAME': 'A Data Center', 'NAICS_CODES': '518210', 'AIR_OPERATING_STATUS_CODE': 'OPR', 'AIR_POLLUTANT_CLASS_DESC': 'Minor Emissions', **over}
+
+    def test_several_permits_at_one_site_become_one_record(self):
+        found = permit_holders([self.permit(AIR_OPERATING_STATUS_CODE='CNS'), self.permit(AIR_POLLUTANT_CLASS_DESC='Synthetic Minor Emissions')])
+        self.assertEqual(found, {'1': {'name': 'A Data Center', 'class': 'synthetic minor', 'status': 'running', 'permits': 2}})
+
+    def test_closed_sites_and_other_businesses_are_left_out(self):
+        self.assertEqual(permit_holders([self.permit(AIR_OPERATING_STATUS_CODE='CLS'), self.permit(FACILITY_NAME='Quarry', NAICS_CODES='212312'), self.permit(REGISTRY_ID='')]), {})
+
+    def test_position_and_record_are_added_and_a_site_with_no_position_is_dropped(self):
+        found = permit_holders([self.permit(), self.permit(REGISTRY_ID='2')])
+        row = {'REGISTRY_ID': '1', 'FAC_LAT': '39.04', 'FAC_LONG': '-77.48', 'FAC_CITY': 'ASHBURN', 'FAC_STATE': 'VA', 'FAC_COLLECTION_METHOD': 'ADDRESS MATCHING-HOUSE NUMBER', 'FAC_ACCURACY_METERS': '30', 'CAA_QTRS_WITH_NC': '3', 'CAA_PENALTIES': '12500'}
+        out = located(found, [row, {**row, 'REGISTRY_ID': '2', 'FAC_LAT': ''}, {**row, 'REGISTRY_ID': '3'}])
+        self.assertEqual(list(out), ['1'])
+        self.assertEqual((out['1']['violationQuarters'], out['1']['penalties'], out['1']['city']), (3, 12500, 'Ashburn'))
+        blank = located(found, [{**row, 'CAA_QTRS_WITH_NC': '', 'CAA_PENALTIES': ''}])
+        self.assertEqual((blank['1']['violationQuarters'], blank['1']['penalties']), (0, 0))
+
+    def test_a_position_that_is_only_a_town_or_zip_code_is_marked_rough(self):
+        self.assertTrue(is_rough('ZIP CODE-CENTROID', ''))
+        self.assertTrue(is_rough('', '11000'))
+        self.assertFalse(is_rough('ADDRESS MATCHING-HOUSE NUMBER', '30'))
+        self.assertFalse(is_rough('', ''))
+        found = permit_holders([self.permit(REGISTRY_ID=str(i)) for i in range(4)])
+        rows = [{'REGISTRY_ID': str(i), 'FAC_LAT': '39' if i < 3 else '40', 'FAC_LONG': '-77', 'FAC_CITY': '', 'FAC_STATE': 'VA', 'CAA_QTRS_WITH_NC': '', 'CAA_PENALTIES': '', 'FAC_COLLECTION_METHOD': '', 'FAC_ACCURACY_METERS': ''} for i in range(4)]
+        self.assertEqual([k for k, s in located(found, rows).items() if s.get('rough')], ['0', '1', '2'])
+
+    def test_a_new_fetch_time_alone_does_not_count_as_a_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'permits.json')
+            self.assertFalse(same_records(path, []))
+            with open(path, 'w', encoding='utf8') as f:
+                json.dump({'fetchedAt': 'then', 'facilities': [{'id': '1'}]}, f)
+            self.assertTrue(same_records(path, [{'id': '1'}]))
+            self.assertFalse(same_records(path, [{'id': '1'}, {'id': '2'}]))
+
+    def test_emissions_use_the_newest_year_in_tons(self):
+        row = {'REGISTRY_ID': '1', 'PGM_SYS_ACRNM': 'EIS', 'POLLUTANT_NAME': 'Nitrogen oxides', 'ANNUAL_EMISSION': '4000', 'REPORTING_YEAR': '2020', 'UNIT_OF_MEASURE': 'Pounds'}
+        rows = [{**row, 'REPORTING_YEAR': '2017', 'ANNUAL_EMISSION': '90000'}, row, {**row, 'ANNUAL_EMISSION': '1000'}, {**row, 'REGISTRY_ID': '9'}, {**row, 'PGM_SYS_ACRNM': 'E-GGRT'}, {**row, 'POLLUTANT_NAME': 'Lead'}]
+        self.assertEqual(emissions(rows, {'1'}), {'1': {'year': 2020, 'nox': 2.5}})
 
 
 if __name__ == '__main__':

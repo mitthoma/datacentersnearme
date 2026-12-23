@@ -28,10 +28,11 @@ export const FILES = [
   { id: 'output', path: 'public/output.json', kind: 'series', label: 'Economic output (BEA)' },
   { id: 'air', path: 'public/air.json', kind: 'series', label: 'Air quality (EPA)' },
   { id: 'drought', path: 'public/drought.json', kind: 'series', label: 'Drought (U.S. Drought Monitor)' },
+  { id: 'permits', path: 'public/permits.json', kind: 'permits', label: 'Air permits (EPA)' },
 ];
 
 /** The most a list may shrink between two fetches before the new one is refused. */
-export const MAX_DROP = { map: 0.05, series: 0.02 };
+export const MAX_DROP = { map: 0.05, series: 0.02, permits: 0.1 };
 
 const STAMPS = new Set(['fetchedAt', 'osmDataAsOf']);
 
@@ -101,8 +102,20 @@ function judgeSeries(before, after) {
   return { status: 'updated', detail: `${years}Figures differ for ${n(changed)} of ${n(Object.keys(after.places).length)} places.` };
 }
 
+function judgePermits(before, after) {
+  if (!Array.isArray(after?.facilities)) return { status: 'rejected', detail: 'The new file has no list of facilities.' };
+  const bad = after.facilities.find((r) => typeof r.id !== 'string' || !Number.isFinite(r.lat) || !Number.isFinite(r.lon));
+  if (bad) return { status: 'rejected', detail: `A record has no id or no position: ${JSON.stringify(bad).slice(0, 120)}` };
+  const was = before.facilities.length;
+  const now = after.facilities.length;
+  if (now < was * (1 - MAX_DROP.permits)) return { status: 'rejected', detail: `${n(now)} data centers with a permit came back, down from ${n(was)}. That looks like a download that was cut short.` };
+  if (figuresOf(before) === figuresOf(after)) return { status: 'unchanged', detail: 'Same records as before.' };
+  return { status: 'updated', detail: `${n(now)} data centers with an air permit (was ${n(was)}).` };
+}
+
 /** Compares the committed file with the fetched one. Both are parsed JSON. */
 export function judge(kind, before, after) {
+  if (kind === 'permits') return judgePermits(before, after);
   return kind === 'map' ? judgeMap(before, after) : judgeSeries(before, after);
 }
 

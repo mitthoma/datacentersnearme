@@ -1,0 +1,63 @@
+name: Permits
+
+# Pulls the Clean Air Act permits held by data centers from the EPA.
+# No key is needed. On a pull request from this repository that touches the
+# script, the result is committed to that pull request's branch, so the page
+# can be reviewed with the records in it. Nothing is written to main from
+# here: the monthly refresh (refresh.yml) does that.
+
+on:
+  pull_request:
+    paths:
+      - "scripts/fetch_permits.py"
+      - ".github/workflows/permits.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: permits-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    name: Fetch permits
+    # A fork's pull request gets a read-only token and could not push anyway.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      BRANCH: ${{ github.head_ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install openpyxl==3.1.5 xlrd==2.0.2
+      - run: python3 -m unittest test_scripts.py
+        working-directory: scripts
+      - name: Fetch
+        run: |
+          set -o pipefail
+          python3 scripts/fetch_permits.py 2>&1 | tee permits.log || { echo "::error title=Permits::$(tail -c 1500 permits.log | tr '\n' ' ')"; exit 1; }
+          echo "::notice title=Permits::$(tail -c 1500 permits.log | tr '\n' ' ')"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: permits
+          path: public/permits.json
+          retention-days: 7
+      - name: Commit the records to the pull request's branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/permits.json
+          if git diff --cached --quiet; then echo "No change."; exit 0; fi
+          git commit -m "Data: air permits held by data centers"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${BRANCH}"

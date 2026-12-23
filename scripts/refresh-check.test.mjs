@@ -109,7 +109,7 @@ test('report: nothing updated means no commit message', () => {
 test('every data file the site reads is covered', () => {
   assert.deepEqual(FILES.map((f) => f.path).sort(), [
     'data/datacenters.json', 'public/air.json', 'public/drought.json', 'public/electricity.json',
-    'public/house-prices.json', 'public/jobs.json', 'public/measures.json', 'public/output.json',
+    'public/house-prices.json', 'public/jobs.json', 'public/measures.json', 'public/output.json', 'public/permits.json',
   ]);
 });
 
@@ -144,8 +144,8 @@ describe('more cases', () => {
     expect(judge('series', before, after).detail).toBe('New years: 2024, 2025. Figures differ for 1 of 11 places.');
   });
 
-  test('the drop allowed is five in a hundred for the map and two in a hundred for a series', () => {
-    expect(MAX_DROP).toEqual({ map: 0.05, series: 0.02 });
+  test('the drop allowed is five in a hundred for the map and two in a hundred for a series, and one in ten for permits', () => {
+    expect(MAX_DROP).toEqual({ map: 0.05, series: 0.02, permits: 0.1 });
   });
 
   test('report: a run with no results has no message, no trouble and an empty table', () => {
@@ -226,4 +226,15 @@ describe('main', () => {
     expect(fs.existsSync(run.summary)).toBe(false);
     expect(JSON.parse(run.read('refresh-results.json')).results).toEqual([{ id: 'datacenters', label: 'Data centers (OpenStreetMap)', status: 'unchanged' }]);
   });
+});
+
+test('permits: same records are unchanged, a big drop or a record with no position is refused', () => {
+  const list = (n, over = {}) => ({ fetchedAt: String(n), facilities: Array.from({ length: n }, (_, i) => ({ id: String(i), lat: 39, lon: -77, violationQuarters: 0, ...over })) });
+  assert.equal(judge('permits', list(100), { ...list(100), fetchedAt: 'later' }).status, 'unchanged');
+  assert.match(judge('permits', list(100), list(120)).detail, /120 data centers with an air permit \(was 100\)/);
+  assert.equal(judge('permits', list(100), list(100, { violationQuarters: 2 })).status, 'updated');
+  assert.equal(judge('permits', list(100), list(90)).status, 'updated');
+  assert.match(judge('permits', list(100), list(89)).detail, /89 data centers with a permit came back, down from 100/);
+  assert.equal(judge('permits', list(100), list(100, { lat: null })).status, 'rejected');
+  assert.equal(judge('permits', list(100), {}).status, 'rejected');
 });

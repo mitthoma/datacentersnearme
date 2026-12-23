@@ -113,6 +113,11 @@ jobs:
         if: env.EVERYTHING == 'true'
         continue-on-error: true
         run: node scripts/fetch-drought.mjs
+      - name: Air permits
+        id: permits
+        if: env.EVERYTHING == 'true'
+        continue-on-error: true
+        run: python3 scripts/fetch_permits.py
 
       - name: Decide which files to keep
         run: node scripts/refresh-check.mjs
@@ -125,6 +130,7 @@ jobs:
           OUTCOME_OUTPUT: ${{ steps.output.outcome }}
           OUTCOME_AIR: ${{ steps.air.outcome }}
           OUTCOME_DROUGHT: ${{ steps.drought.outcome }}
+          OUTCOME_PERMITS: ${{ steps.permits.outcome }}
 
       - name: Build the site with the new files
         run: |
