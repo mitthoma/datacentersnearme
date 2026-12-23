@@ -39,3 +39,9 @@ export function measureYears(): [first: number, last: number] {
   const { years } = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public', 'measures.json'), 'utf8')) as { years: number[] };
   return [years[0], years[years.length - 1]];
 }
+
+/** How many data centers hold an air permit, and how many of those the EPA lists a violation for in the last three years. */
+export function permitTotals(): { holders: number; violating: number } {
+  const { facilities } = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public', 'permits.json'), 'utf8')) as { facilities: Array<{ violationQuarters: number }> };
+  return { holders: facilities.length, violating: facilities.filter((f) => f.violationQuarters > 0).length };
+}

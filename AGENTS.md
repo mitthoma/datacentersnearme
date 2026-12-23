@@ -8,6 +8,7 @@ This site puts federal figures next to a map and lets people draw conclusions. P
 - `scripts/refresh-check.mjs` decides which freshly fetched files are kept. `scripts/send-report.mjs` tells the platform how a refresh went.
 - `scripts/split-figures.mjs` runs before every dev start and build. It folds the `public/*.json` source files into `public/figures/`: an index and one file per measure. That folder is generated and not committed.
 - `src/lib/` is the logic with no React in it: comparisons, county lookup, the saved-view format, the split, the site rows. `src/app/` is the page. `Explorer.tsx` holds the map and loads figures as the view needs them.
+- `src/lib/impact/` is the walkthrough's logic and its evidence. A finding needs a source a reader can open, wording no stronger than the source's, and every topic keeps findings on both sides.
 - `docs/architecture.md` maps the parts, how data moves between them, and where the boundaries are. Keep it true when you move something.
 - `src/app/api/geocode/route.ts` passes an address to the Census Bureau's geocoder. Nothing is stored.
 

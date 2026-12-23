@@ -52,7 +52,7 @@ test.describe('the map', () => {
     await expect(page.getByText('This browser could not draw the map. The address search, the list of what is near it and the comparison below still work.')).toBeVisible();
     await figuresReady(page);
     await page.getByRole('textbox', { name: 'U.S. street address' }).fill('1 Public Square, Nashville, TN');
-    await page.getByRole('button', { name: 'Find' }).click();
+    await page.getByRole('button', { name: 'Show me' }).click();
     await expect(page.locator('.results-count')).toContainText('mapped within 25 miles');
     await expect(page.locator('#compare').getByRole('heading', { level: 2, name: 'Davidson County, Tennessee' })).toBeVisible();
     // The map library reports the missing WebGL to the console before it gives up. That is the case under test.

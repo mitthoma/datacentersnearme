@@ -5,13 +5,14 @@ const data = JSON.parse(fs.readFileSync('data/datacenters.json', 'utf8')) as { c
 const running = data.datacenters.filter((d) => d.status !== 'construction').length;
 
 test.describe('the home page', () => {
-  test('has a title, a description and one top heading with the count of running data centers', async ({ page }) => {
+  test('has a title, a description, one top heading, and the count of running data centers', async ({ page }) => {
     await page.goto('/');
     await expect(page).toHaveTitle('Data Centers Near Me');
-    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /^See every mapped data center near a U\.S\. address/);
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /^See every mapped data center near a U\.S\. address, and what living near one does/);
     const h1 = page.getByRole('heading', { level: 1 });
     await expect(h1).toHaveCount(1);
-    await expect(h1).toHaveAccessibleName(`${running.toLocaleString('en-US')} data centers are on the open map of the United States. Find the ones near you.`);
+    await expect(h1).toHaveAccessibleName('What does living near a data center do to you?');
+    await expect(page.locator('.stamp .count')).toHaveText(running.toLocaleString('en-US'));
     expect(running).toBe(data.count);
     await expect(page.getByText(`${data.datacenters.length - running} more are being built. Map data as of`)).toBeVisible();
   });

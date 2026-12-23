@@ -24,6 +24,10 @@ A static-ish Next.js site with one API route, a folder of fetch scripts that kee
 - `near.ts`: distances in miles, what is within a radius, and the circle drawn around a search.
 - `county.ts`: county outlines to shapes, and which county a point is in.
 - `colors.ts`: every colour that carries meaning.
+- `impact/evidence.ts`: every published finding the walkthrough quotes, with its source, the kind of source, and which way it points.
+- `impact/states.ts`: one row of figures per state, typed in from the published tables it names.
+- `impact/walk.ts`: what the walkthrough says about one address: rings, nearest, the bill, the home price band, and the choices filled in from an address.
+- `impact/permits.ts`: EPA air permits around a point.
 - `limiter.ts`: the in-memory rate limiter for the API route.
 - `data.ts` and `mapped.ts`: the two server-only modules. `data.ts` imports `data/datacenters.json` and reads the years from `public/measures.json`; `mapped.ts` counts running data centers per county from the us-atlas outlines. Of the page, only `page.tsx` imports them; `sites.ts` takes a type from `data.ts` and nothing else.
 
@@ -31,6 +35,7 @@ A static-ish Next.js site with one API route, a folder of fetch scripts that kee
 
 - `page.tsx` (server): counts, the map date, the per-county counts and the rows, handed to the explorer as props.
 - `Explorer.tsx` (client): the address search, the map, and loading the figures. It owns the view state and passes it down.
+- `Walk.tsx` (client): the walkthrough. One step at a time, from the address, the sites, the assembled figures and the permits, all passed in. It is made anew for each address.
 - `Story.tsx`, `Compare.tsx`, `LineChart.tsx`, `MeasureBar.tsx`, `Sources.tsx` (client): render from the assembled figures and the view, and report changes back through `onView`. None of them fetch.
 
 ## How data moves
@@ -39,7 +44,8 @@ A static-ish Next.js site with one API route, a folder of fetch scripts that kee
 2. Files to pieces. `split-figures.mjs` runs `split` and writes the index and one file per measure. A source file that cannot be read stops the build.
 3. Pieces to the page. On load the explorer fetches the index, then the measures `needed` for the opening view (population, the shaded measure and the question's measures). The first click, tap or keystroke fetches the rest. `assemble` puts the pieces back into the same shape `mergeFiles` gives, and the page keeps showing the last complete view until a new one has every figure it needs.
 4. Data centers. `data/datacenters.json` is read at build time. The page sends each site as a row (`toRow`); the explorer turns them back (`fromRow`) and draws them with maplibre, which is loaded as its own chunk so the rest of the page works before it arrives, and without it when there is no WebGL.
-5. Addresses. The browser calls `/api/geocode`; the route calls the Census geocoder and returns a point and county. "Use my location" stays in the browser.
+5. Permits. `public/permits.json` is fetched once an address is given, not before. It is not split and is not a county measure.
+6. Addresses. The browser calls `/api/geocode`; the route calls the Census geocoder and returns a point and county. "Use my location" stays in the browser.
 
 ## Boundaries
 
@@ -59,5 +65,6 @@ A static-ish Next.js site with one API route, a folder of fetch scripts that kee
 
 - `ci.yml` runs Lint, Typecheck, Unit tests (with coverage thresholds), E2E and Build on every pull request and every push to `main`. All five are required by the ruleset in `.github/rulesets/main.json`, which also requires a pull request and blocks force pushes and deletion of `main`.
 - `data.yml`, `measures.yml` and `power-and-drought.yml` run a real fetch when their scripts change, and attach the result to the run without committing it.
+- `permits.yml` runs the permit fetch when its script changes, and commits the records to that pull request's own branch. It never runs for a fork and never writes to `main`.
 - `refresh.yml` runs on a schedule, tests the scripts before trusting them, fetches, checks, builds with the new files, and only then commits. A pull request that touches it is a dry run. It ends by sending a report to the platform, which never fails the run.
 - Every workflow takes its Node version from `.nvmrc`.

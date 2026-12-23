@@ -114,18 +114,22 @@ const ROWS: Row[] = [
   [35.1495, -90.049, 'Memphis DC', null, 120_000, 'node/5', 0],
 ];
 
+const PERMITS = { source: 'EPA', sourceUrl: 'https://example.test/epa', fetchedAt: '2026-12-01T00:00:00Z', facilities: [{ id: '110000000001', name: 'DOWNTOWN DATA CENTER', lat: 36.17, lon: -86.78, city: 'Nashville', state: 'TN', class: 'synthetic minor', status: 'running', permits: 1, violationQuarters: 3, penalties: 0 }] };
+
 interface Serve {
   failIndex?: boolean;
   failShards?: string[];
   geocode?: (url: string) => Response | Promise<Response>;
+  permits?: unknown;
 }
-function serve({ failIndex = false, failShards = [], geocode = () => new Response('{}', { status: 500 }) }: Serve = {}) {
+function serve({ failIndex = false, failShards = [], geocode = () => new Response('{}', { status: 500 }), permits = PERMITS }: Serve = {}) {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === '/figures/index.json') return failIndex ? new Response('down', { status: 500 }) : Response.json(index);
     const shard = url.match(/^\/figures\/measure\/(\w+)\.json$/)?.[1];
     if (shard) return failShards.includes(shard) ? new Response('gone', { status: 404 }) : Response.json(shards.find((s) => s.id === shard));
     if (url.startsWith('/api/geocode')) return geocode(url);
+    if (url === '/permits.json') return permits ? Response.json(permits) : new Response('gone', { status: 404 });
     throw new Error(`unexpected request ${url}`);
   });
   vi.stubGlobal('fetch', fetch);
@@ -163,7 +167,7 @@ afterEach(() => {
 });
 
 function show() {
-  const utils = render(<Explorer rows={ROWS} mapped={MAPPED} mapDataAsOf="December 15, 2026" />);
+  const utils = render(<Explorer rows={ROWS} mapped={MAPPED} mapDataAsOf="December 15, 2026" permitTotals={{ holders: 489, violating: 52 }} />);
   return { ...utils, user: userEvent.setup(), section: screen.getByRole('region', { name: 'Find data centers near an address and compare the county' }) };
 }
 const figuresLoaded = () => screen.findByRole('heading', { name: 'Do counties with data centers turn out differently?' });
@@ -262,10 +266,10 @@ describe('Explorer: the address', () => {
 });
 
 describe('Explorer: finding what is near', () => {
-  test('Find waits for at least five characters', async () => {
+  test('the address button waits for at least five characters', async () => {
     serve();
     const { user } = show();
-    const find = screen.getByRole('button', { name: 'Find' });
+    const find = screen.getByRole('button', { name: 'Show me' });
     expect(find).toBeDisabled();
     await user.type(screen.getByRole('textbox', { name: 'U.S. street address' }), '1 Pu');
     expect(find).toBeDisabled();
@@ -289,15 +293,56 @@ describe('Explorer: finding what is near', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Davidson County, Tennessee' })).toBeInTheDocument();
   });
 
-  test('a wider circle takes in more', async () => {
-    // About 34 miles north of the data centers in the list.
+  test('the distance starts wide enough to find something, and a narrower one takes in less', async () => {
+    // About 34 miles north of the data centers in the list, so 25 miles would find nothing.
     serve({ geocode: () => Response.json({ ...NASHVILLE, lat: 36.66, lon: -86.7816 }) });
     const { user } = show();
     await user.type(screen.getByRole('textbox', { name: 'U.S. street address' }), 'somewhere up north{Enter}');
-    expect(await screen.findByText(/^None on the open map\./)).toBeInTheDocument();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Within' }), '50 miles');
     expect(await screen.findByText(/mapped within 50 miles/)).toHaveTextContent(/^4 mapped/);
-    expect(screen.queryByText(/^None on the open map\./)).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Within' })).toHaveValue('50');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Within' }), '25 miles');
+    expect(await screen.findByText(/^None on the open map\./)).toBeInTheDocument();
+  });
+
+  test('before an address there are three findings to read and four places to try; after one, the walkthrough', async () => {
+    const fetch = serve();
+    const { user } = show();
+    expect(screen.getByText('52 of 489')).toBeInTheDocument();
+    expect(screen.getByText('−7.2%')).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalledWith('/permits.json');
+    await user.click(screen.getByRole('button', { name: 'Ashburn, Virginia' }));
+    expect(await screen.findByRole('region', { name: 'What it means at Ashburn, Virginia' })).toBeInTheDocument();
+    expect(screen.queryByText('52 of 489')).toBeNull();
+    expect(fetch).toHaveBeenCalledWith('/permits.json');
+    // Naming a place in the list is not a lookup, so nothing is sent anywhere.
+    expect(fetch.mock.calls.some(([u]) => String(u).startsWith('/api/geocode'))).toBe(false);
+  });
+
+  test('an address fills in the counties to compare with, once, and leaves a choice alone', async () => {
+    serve({ geocode: () => Response.json(NASHVILLE) });
+    const { user } = show();
+    await figuresLoaded();
+    await user.type(screen.getByRole('textbox', { name: 'U.S. street address' }), '1 Public Square{Enter}');
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('vs')?.split(',')).toHaveLength(2));
+    const picked = new URLSearchParams(window.location.search).get('vs')!.split(',');
+    for (const fips of picked) expect(MAPPED[fips]).toBeUndefined();
+    const remove = within(document.querySelector('#compare') as HTMLElement).getAllByRole('button', { name: /^Remove/ });
+    await user.click(remove[0]);
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('vs')?.split(',')).toHaveLength(1));
+  });
+
+  test('an address with permit records near it says so in the air step, and says when they did not load', async () => {
+    serve({ geocode: () => Response.json(NASHVILLE) });
+    const { user, unmount } = show();
+    await user.type(screen.getByRole('textbox', { name: 'U.S. street address' }), '1 Public Square{Enter}');
+    await user.click(within(await screen.findByRole('navigation', { name: 'Steps' })).getByRole('button', { name: 'Air and heat' }));
+    expect(await screen.findByText('1 data center within 10 miles holds an air pollution permit. 1 had a violation in the last three years.')).toBeInTheDocument();
+    unmount();
+    serve({ geocode: () => Response.json(NASHVILLE), permits: null });
+    show();
+    await user.type(screen.getByRole('textbox', { name: 'U.S. street address' }), '1 Public Square{Enter}');
+    await user.click(within(await screen.findByRole('navigation', { name: 'Steps' })).getByRole('button', { name: 'Air and heat' }));
+    expect(await screen.findByText('The EPA’s permit records did not load.')).toBeInTheDocument();
   });
 
   test.each([
@@ -350,7 +395,7 @@ describe('Explorer: finding what is near', () => {
   test('more than forty nearby are cut to the nearest forty', async () => {
     serve({ geocode: () => Response.json(NASHVILLE) });
     const many: Row[] = Array.from({ length: 45 }, (_, i): Row => [36.1627 + i / 1000, -86.7816, `Site ${i}`, null, 0, `node/${100 + i}`, 0]);
-    render(<Explorer rows={many} mapped={MAPPED} mapDataAsOf="today" />);
+    render(<Explorer rows={many} mapped={MAPPED} mapDataAsOf="today" permitTotals={{ holders: 489, violating: 52 }} />);
     const user = userEvent.setup();
     await user.type(screen.getByRole('textbox', { name: 'U.S. street address' }), '1 Public Square{Enter}');
     expect(await screen.findByText('Showing the nearest 40 of 45.')).toBeInTheDocument();

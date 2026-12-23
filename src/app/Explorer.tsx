@@ -7,10 +7,14 @@ import Compare from './Compare';
 import MeasureBar from './MeasureBar';
 import Story from './Story';
 import Sources from './Sources';
+import Walk, { FINDING_COUNT } from './Walk';
 import { HEAT_COLORS, HOME_COLOR, NO_DATA_COLOR, SERIES_COLORS } from '@/lib/colors';
 import { change, figureOf, format, formatChange, formatFigure, formatTick, groupOf, periodFor, shadeCuts, type MeasuresFile } from '@/lib/compare';
 import { countyAt, toShapes, type CountyShape } from '@/lib/county';
 import { circle, within } from '@/lib/near';
+import { FINDINGS, allSources } from '@/lib/impact/evidence';
+import type { PermitsFile } from '@/lib/impact/permits';
+import { comparisonFor, radiusFor } from '@/lib/impact/walk';
 import { useHydrated } from '@/lib/hydrated';
 import { DEFAULT_VIEW, fromQuery, toQuery, type View } from '@/lib/saved';
 import { assemble, needed, type Index, type Shard } from '@/lib/shards';
@@ -25,6 +29,18 @@ interface Origin {
 }
 
 const RADII = [10, 25, 50];
+/** The air permits data centers hold. Fetched once an address is given, not before. */
+const PERMITS = '/permits.json';
+
+/** Places to look at without typing an address. Each is a point in the middle of town, not anyone's home. */
+const SAMPLES: Origin[] = [
+  { label: 'Ashburn, Virginia', lat: 39.0438, lon: -77.4874, county: '51107' },
+  { label: 'New Albany, Ohio', lat: 40.0812, lon: -82.8088, county: '39049' },
+  { label: 'Southaven, Mississippi', lat: 34.989, lon: -90.0126, county: '28033' },
+  { label: 'The Dalles, Oregon', lat: 45.5946, lon: -121.1787, county: '41065' },
+];
+/** Findings to open with, beside the permit count, before there is an address to say anything about. */
+const OPENERS = ['home-drop', 'power-wholesale'].map((id) => FINDINGS.find((f) => f.id === id)!);
 /** Written by scripts/split-figures.mjs when the site is built: an index, and one file per measure. */
 const FIGURES = '/figures';
 const STYLE = 'https://tiles.openfreemap.org/styles/dark';
@@ -85,7 +101,14 @@ function rackIcon(hollow: boolean): ImageData {
 
 const withHome = (view: View, fips: string): View => (view.home === fips ? view : { ...view, home: fips, vs: view.vs.map((v) => (v === fips ? null : v)) });
 
-export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly Row[]; mapped: Record<string, number>; mapDataAsOf: string }) {
+interface Props {
+  rows: readonly Row[];
+  mapped: Record<string, number>;
+  mapDataAsOf: string;
+  permitTotals: { holders: number; violating: number };
+}
+
+export default function Explorer({ rows, mapped, mapDataAsOf, permitTotals }: Props) {
   const places = useMemo(() => rows.map(fromRow), [rows]);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
@@ -99,14 +122,38 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
   const [radius, setRadius] = useState(25);
   const [origin, setOrigin] = useState<Origin | null>(null);
   const [status, setStatus] = useState<'idle' | 'busy' | string>('idle');
+  /** Set by the first click, tap or keystroke in the explorer. From then on the rest is fetched ahead of need. */
+  const [engaged, setEngaged] = useState(false);
+  const [permits, setPermits] = useState<PermitsFile | 'failed' | null>(null);
+
+  /** Goes to a place, with the search distance set to one that finds something where it can. */
+  const settle = useCallback(
+    (to: Origin) => {
+      setOrigin(to);
+      setRadius(radiusFor(places, to));
+      setEngaged(true);
+      setStatus('idle');
+    },
+    [places],
+  );
+  const located = origin !== null;
+  useEffect(() => {
+    if (!located) return;
+    let live = true;
+    fetch(PERMITS)
+      .then((r) => (r.ok ? (r.json() as Promise<PermitsFile>) : Promise.reject(new Error('not ok'))))
+      .then((found) => live && setPermits(found))
+      .catch(() => live && setPermits('failed'));
+    return () => {
+      live = false;
+    };
+  }, [located]);
 
   // The figures arrive in pieces: an index, then one file per measure the view needs.
   const [index, setIndex] = useState<Index | null>(null);
   const [shards, setShards] = useState<readonly Shard[]>([]);
   const asked = useRef(new Set<string>());
   const alive = useRef(true);
-  /** Set by the first click, tap or keystroke in the explorer. From then on the rest is fetched ahead of need. */
-  const [engaged, setEngaged] = useState(false);
   const [failed, setFailed] = useState(false);
   /** A change of view whose figures did not arrive. The last view stays up and this says so. */
   const [missed, setMissed] = useState(false);
@@ -436,6 +483,13 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     setHomedTo(originCounty);
     setView((v) => withHome(v, originCounty));
   }
+  // Its comparison starts filled in too: two counties of the same size with none mapped. Only once per county, and never over a choice already made.
+  const [matchedTo, setMatchedTo] = useState<string | null>(null);
+  if (originCounty && originCounty === homedTo && originCounty !== matchedTo && file && view.home === originCounty) {
+    setMatchedTo(originCounty);
+    const peers = view.vs.every((v) => v === null) ? comparisonFor(file, originCounty, mapped) : [];
+    if (peers.length) setView((v) => ({ ...v, vs: v.vs.map((_, i) => peers[i] ?? null) }));
+  }
 
   // A county picked any other way (by name, from a link, on the map) is brought into view.
   useEffect(() => {
@@ -465,8 +519,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
       const res = await fetch(`/api/geocode?q=${encodeURIComponent(query.trim())}`, { cache: 'no-store' });
       const body = await res.json().catch(() => null);
       if (res.ok && typeof body?.lat === 'number') {
-        setOrigin({ lat: body.lat, lon: body.lon, label: body.address, county: typeof body.county === 'string' ? body.county : null });
-        setStatus('idle');
+        settle({ lat: body.lat, lon: body.lon, label: body.address, county: typeof body.county === 'string' ? body.county : null });
       } else if (res.status === 404) setStatus('That address was not found. Try a full street address with city and state.');
       else if (res.status === 429) setStatus('Too many lookups at once. Try again in a minute.');
       else setStatus('The address lookup did not answer. Try again.');
@@ -480,8 +533,7 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     setStatus('busy');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setOrigin({ lat: pos.coords.latitude, lon: pos.coords.longitude, label: 'your location', county: null });
-        setStatus('idle');
+        settle({ lat: pos.coords.latitude, lon: pos.coords.longitude, label: 'your location', county: null });
       },
       () => setStatus('Location was not shared. Type an address instead.'),
       { timeout: 10_000 },
@@ -497,18 +549,49 @@ export default function Explorer({ rows, mapped, mapDataAsOf }: { rows: readonly
     <section className="explore" aria-label="Find data centers near an address and compare the county" onPointerDownCapture={() => setEngaged(true)} onKeyDownCapture={() => setEngaged(true)}>
       <form className="find" onSubmit={search}>
         <label className="sr" htmlFor="address">U.S. street address</label>
-        <input id="address" className="find-input" type="text" autoComplete="street-address" placeholder="123 Main St, Nashville, TN" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
-        <button type="submit" className="btn" disabled={status === 'busy' || query.trim().length < 5}>{status === 'busy' ? 'Looking' : 'Find'}</button>
+        <input id="address" className="find-input" type="text" autoComplete="street-address" placeholder="Your street address, city, state" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
+        <button type="submit" className="btn is-main" disabled={status === 'busy' || query.trim().length < 5}>{status === 'busy' ? 'Looking' : 'Show me'}</button>
         <button type="button" className="btn is-quiet" onClick={locate}>Use my location</button>
-        <label className="find-radius">
-          <span>Within</span>
-          <select value={radius} onChange={(e) => setRadius(Number(e.target.value))}>
-            {RADII.map((r) => <option key={r} value={r}>{r} miles</option>)}
-          </select>
-        </label>
       </form>
       <p className="find-status" aria-live="polite">{status !== 'idle' && status !== 'busy' ? status : ''}</p>
+      <p className="samples">
+        <span>Or look at</span>
+        {SAMPLES.map((s) => <button key={s.label} type="button" className="chip" onClick={() => settle(s)}>{s.label}</button>)}
+      </p>
 
+      {origin ? (
+        <Walk
+          key={`${origin.lat},${origin.lon}`}
+          origin={origin}
+          places={places}
+          file={file}
+          fips={originCounty}
+          permits={permits}
+          against={view.home === originCounty ? view.vs.flatMap((v) => (v && file?.places[v] ? [file.places[v].n] : [])) : []}
+        />
+      ) : (
+        <div className="openers">
+          <ul>
+            {OPENERS.map((f) => (
+              <li key={f.id}><strong>{f.stat}</strong><p>{f.text}</p><a href={f.source.url}>{f.source.name}</a></li>
+            ))}
+            <li>
+              <strong>{permitTotals.violating} of {permitTotals.holders}</strong>
+              <p>Data centers with an air pollution permit that had a violation in the last three years, on the EPA&rsquo;s own list.</p>
+              <a href="https://echo.epa.gov/tools/data-downloads">EPA, Enforcement and Compliance History Online</a>
+            </li>
+          </ul>
+          <p className="fine">There are {FINDING_COUNT} published findings inside, from {allSources().length} sources. The ones that found no harm are in there too.</p>
+        </div>
+      )}
+
+      <h2 className="map-title" id="explore-map">{origin ? 'On the map' : 'Every mapped data center'}</h2>
+      <label className="find-radius">
+        <span>Within</span>
+        <select value={radius} onChange={(e) => setRadius(Number(e.target.value))}>
+          {RADII.map((r) => <option key={r} value={r}>{r} miles</option>)}
+        </select>
+      </label>
       {file ? <MeasureBar file={file} view={view} starts={period.starts} fromYear={years[fromIdx]} label="Shade the map by" withNone onView={patch} /> : null}
 
       <div className="stage">

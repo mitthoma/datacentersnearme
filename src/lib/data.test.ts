@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import raw from '../../data/datacenters.json';
-import { datacenters, formatDate, mapDataAsOf, measureYears } from './data.ts';
+import { datacenters, formatDate, mapDataAsOf, measureYears, permitTotals } from './data.ts';
 import { mappedByCounty } from './mapped.ts';
 
 describe('the data center list', () => {
@@ -51,6 +51,15 @@ describe('measureYears', () => {
   test('a missing file stops the build rather than printing a range nobody checked', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(path.join(os.tmpdir(), 'no-such-place-for-years'));
     expect(() => measureYears()).toThrow();
+  });
+});
+
+describe('permitTotals', () => {
+  test('counts the sites in the committed file, and the ones with a violation', () => {
+    const { holders, violating } = permitTotals();
+    expect(holders).toBeGreaterThan(200);
+    expect(violating).toBeGreaterThan(0);
+    expect(violating).toBeLessThan(holders);
   });
 });
 
