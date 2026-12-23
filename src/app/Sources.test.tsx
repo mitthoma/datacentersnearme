@@ -2,6 +2,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
 import Sources from './Sources';
+import { allSources } from '@/lib/impact/evidence';
 import { makeFile } from '@/test/fixtures';
 
 const file = makeFile();
@@ -39,5 +40,14 @@ describe('Sources', () => {
     expect(screen.getByRole('rowheader', { name: 'Data center locations' }).closest('tr')).toHaveTextContent('As of December 15, 2026');
     expect(screen.getByRole('link', { name: 'U.S. Census Bureau geocoder' })).toHaveAttribute('href', 'https://geocoding.geo.census.gov/geocoder/');
     expect(screen.getByRole('region', { name: 'Sources for every measure' })).toHaveAttribute('tabindex', '0');
+  });
+
+  test('the studies are listed with what kind of source each is', () => {
+    render(<Sources file={file} mapDataAsOf="today" />);
+    const list = screen.getByText('The studies and reports in the walkthrough').closest('details')!;
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.length).toBe(allSources().length + 4);
+    for (const row of rows) expect(within(row).getByRole('link')).toHaveAttribute('href', expect.stringMatching(/^https:\/\//));
+    expect(within(list).getByText('Industry-paid')).toBeInTheDocument();
   });
 });

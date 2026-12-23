@@ -6,7 +6,7 @@ const dots = Doto({ subsets: ['latin'], display: 'swap', variable: '--font-dots'
 const sans = Instrument_Sans({ subsets: ['latin'], display: 'swap', variable: '--font-sans' });
 
 const NAME = 'Data Centers Near Me';
-const DESCRIPTION = 'See every mapped data center near a U.S. address, and whether counties with data centers turn out any different on power bills, jobs, housing, drought and air. Government data, every number sourced.';
+const DESCRIPTION = 'See every mapped data center near a U.S. address, and what living near one does to noise, air, power bills, water, home values and taxes. Every number sourced, including the studies that disagree.';
 const REPO = 'https://github.com/mitthoma/datacentersnearme';
 
 export const metadata: Metadata = {

@@ -1,5 +1,5 @@
 import Explorer from './Explorer';
-import { datacenters, formatDate, mapDataAsOf, measureYears } from '@/lib/data';
+import { datacenters, formatDate, mapDataAsOf, permitTotals } from '@/lib/data';
 import { mappedByCounty } from '@/lib/mapped';
 import { toRow } from '@/lib/sites';
 
@@ -10,24 +10,20 @@ export default function Home() {
   const building = datacenters.length - running;
   const count = running.toLocaleString('en-US');
   const mapped = mappedByCounty();
-  const [firstYear, lastYear] = measureYears();
 
   return (
     <div className="wrap">
       <div className="hero">
-        <h1 aria-label={`${count} data centers are on the open map of the United States. Find the ones near you.`}>
-          <span className="count" aria-hidden="true">{count}</span>
-          <span className="claim" aria-hidden="true">data centers are on the open map of the United States. Find the ones near you.</span>
-        </h1>
+        <h1>What does living near a data center do to you?</h1>
         <p className="lede">
-          Then see whether counties with data centers turn out any different from counties without.
+          Give an address. See what is around it, then walk through noise, air, power, water, home value and taxes, one at a time, with a source on everything.
         </p>
         <p className="stamp">
-          {building} more are being built. Map data as of {formatDate(mapDataAsOf)}.
+          <b className="count">{count}</b> data centers are on the open map of the United States. {building} more are being built. Map data as of {formatDate(mapDataAsOf)}.
         </p>
       </div>
 
-      <Explorer rows={rows} mapped={mapped} mapDataAsOf={formatDate(mapDataAsOf)} />
+      <Explorer rows={rows} permitTotals={permitTotals()} mapped={mapped} mapDataAsOf={formatDate(mapDataAsOf)} />
 
       <section className="notes" id="notes" aria-labelledby="notes-title">
         <h2 id="notes-title">What this can and cannot tell you</h2>

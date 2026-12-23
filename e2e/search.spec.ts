@@ -1,12 +1,12 @@
 import { NASHVILLE, answerLookups, expect, figuresReady, test } from './test';
 
 test.describe('finding data centers near an address', () => {
-  test('Find is off until there are five characters, then lists what is near, nearest first, and opens the county', async ({ page }) => {
+  test('the address button is off until there are five characters, then lists what is near, nearest first, and opens the county', async ({ page }) => {
     const asked = await answerLookups(page, NASHVILLE);
     await page.goto('/');
     await figuresReady(page);
     const box = page.getByRole('textbox', { name: 'U.S. street address' });
-    const find = page.getByRole('button', { name: 'Find' });
+    const find = page.getByRole('button', { name: 'Show me' });
     await expect(find).toBeDisabled();
     await box.fill('1 Pu');
     await expect(find).toBeDisabled();
@@ -47,7 +47,7 @@ test.describe('finding data centers near an address', () => {
     await answerLookups(page, { address: 'MIDDLE OF NOWHERE, NV', lat: 39.5, lon: -116.9, county: '32023' });
     await page.goto('/');
     await page.getByRole('textbox', { name: 'U.S. street address' }).fill('somewhere quiet in Nevada');
-    await page.getByRole('button', { name: 'Find' }).click();
+    await page.getByRole('button', { name: 'Show me' }).click();
     await expect(page.locator('.results-count')).toHaveText('0 mapped within 25 miles of MIDDLE OF NOWHERE, NV');
     await expect(page.getByText('None on the open map. That does not prove there are none.')).toBeVisible();
   });
@@ -61,7 +61,7 @@ test.describe('finding data centers near an address', () => {
       await answerLookups(page, { status });
       await page.goto('/');
       await page.getByRole('textbox', { name: 'U.S. street address' }).fill('1 Public Square, Nashville, TN');
-      await page.getByRole('button', { name: 'Find' }).click();
+      await page.getByRole('button', { name: 'Show me' }).click();
       await expect(page.getByText(message)).toBeVisible();
       await expect(page.locator('.results-count')).toHaveCount(0);
       // The browser logs the failed request itself; the page handles it.

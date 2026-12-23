@@ -1,4 +1,6 @@
 import { byTopic, type MeasuresFile } from '@/lib/compare';
+import { allSources } from '@/lib/impact/evidence';
+import { EIA_USE, EPRI_CAPACITY, TAX_TABLE } from '@/lib/impact/states';
 
 /** Every figure on the page, what it is, who publishes it and which years it covers. Built from the data files, so it cannot drift from them. */
 export default function Sources({ file, mapDataAsOf }: { file: MeasuresFile; mapDataAsOf: string }) {
@@ -6,7 +8,7 @@ export default function Sources({ file, mapDataAsOf }: { file: MeasuresFile; map
     <section className="sources" id="sources" aria-labelledby="sources-title">
       <h2 id="sources-title">Where every number comes from</h2>
       <p className="sources-lede">
-        Every figure comes from a U.S. government agency or a federally funded program. Nothing is estimated: where a source has no figure, the page says no data.
+        Every county figure comes from a U.S. government agency or a federally funded program. Nothing is estimated: where a source has no figure, the page says no data. The walkthrough also quotes studies and state reports, and says what kind of source each one is.
       </p>
       <details className="more">
         <summary>All {file.measures.length} measures, with sources and years</summary>
@@ -60,6 +62,18 @@ export default function Sources({ file, mapDataAsOf }: { file: MeasuresFile; map
           </tbody>
         </table>
       </div>
+      </details>
+      <details className="more">
+        <summary>The studies and reports in the walkthrough</summary>
+        <ul className="study-list">
+          <li><i className="voice">Government</i> <a href="https://echo.epa.gov/tools/data-downloads">EPA, Enforcement and Compliance History Online</a>: air permits, violations and reported emissions, refreshed monthly</li>
+          <li><i className="voice">Government</i> <a href={EIA_USE.url}>{EIA_USE.name}</a>: household electricity use by state</li>
+          <li><i className="voice">Industry research</i> <a href={EPRI_CAPACITY.url}>{EPRI_CAPACITY.name}</a>: data center capacity by state</li>
+          <li><i className="voice">Watchdog</i> <a href={TAX_TABLE.url}>{TAX_TABLE.name}</a>: tax breaks by state</li>
+          {allSources().map((s) => (
+            <li key={s.name + s.url}><i className="voice">{s.voice}</i> <a href={s.url}>{s.name}</a>, {s.year}</li>
+          ))}
+        </ul>
       </details>
     </section>
   );
