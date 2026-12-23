@@ -45,7 +45,7 @@ A static-ish Next.js site with one API route, a folder of fetch scripts that kee
 3. Pieces to the page. On load the explorer fetches the index, then the measures `needed` for the opening view (population, the shaded measure and the question's measures). The first click, tap or keystroke fetches the rest. `assemble` puts the pieces back into the same shape `mergeFiles` gives, and the page keeps showing the last complete view until a new one has every figure it needs.
 4. Data centers. `data/datacenters.json` is read at build time. The page sends each site as a row (`toRow`); the explorer turns them back (`fromRow`) and draws them with maplibre, which is loaded as its own chunk so the rest of the page works before it arrives, and without it when there is no WebGL.
 5. Permits. `public/permits.json` is fetched once an address is given, not before. It is not split and is not a county measure.
-6. Addresses. The browser calls `/api/geocode`; the route calls the Census geocoder and returns a point and county. "Use my location" stays in the browser.
+6. Addresses. The browser calls `/api/geocode`; the route calls the Census geocoder and returns a point and county. The address travels in the request body, not the URL, so it stays out of ordinary request logs. "Use my location" skips the lookup. The base map tiles are requested from OpenFreeMap either way.
 
 ## Boundaries
 

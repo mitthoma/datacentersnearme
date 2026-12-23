@@ -35,7 +35,7 @@ export default function Home() {
           <li><strong>No public source counts water use by county.</strong> Drought is the closest thing.</li>
           <li><strong>Some figures lag.</strong> The Census ones are five-year averages, so the newest boom is barely in them.</li>
         </ul>
-        <p className="fine">Addresses are looked up with the U.S. Census Bureau&rsquo;s geocoder and are not kept. &ldquo;Use my location&rdquo; never leaves your browser.</p>
+        <p className="fine">This site doesn&rsquo;t save the address you type. It sends it to the U.S. Census Bureau&rsquo;s geocoder to find the location. &ldquo;Use my location&rdquo; skips that step: your browser works out what is near. Either way, the background map comes from OpenFreeMap, which gets requests for the area you are looking at.</p>
       </section>
     </div>
   );

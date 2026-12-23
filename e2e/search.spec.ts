@@ -70,7 +70,7 @@ test.describe('finding data centers near an address', () => {
     });
   }
 
-  test('"Use my location" lists what is near, and the location never leaves the browser', async ({ page, context, baseURL }) => {
+  test('"Use my location" lists what is near, without an address lookup', async ({ page, context, baseURL }) => {
     await context.grantPermissions(['geolocation'], { origin: baseURL });
     await context.setGeolocation({ latitude: 36.1627, longitude: -86.7816 });
     const asked = await answerLookups(page, NASHVILLE);

@@ -10,7 +10,7 @@ This site puts federal figures next to a map and lets people draw conclusions. P
 - `src/lib/` is the logic with no React in it: comparisons, county lookup, the saved-view format, the split, the site rows. `src/app/` is the page. `Explorer.tsx` holds the map and loads figures as the view needs them.
 - `src/lib/impact/` is the walkthrough's logic and its evidence. A finding needs a source a reader can open, wording no stronger than the source's, and every topic keeps findings on both sides.
 - `docs/architecture.md` maps the parts, how data moves between them, and where the boundaries are. Keep it true when you move something.
-- `src/app/api/geocode/route.ts` passes an address to the Census Bureau's geocoder. Nothing is stored.
+- `src/app/api/geocode/route.ts` passes an address to the Census Bureau's geocoder. The address comes in the request body, never the URL. Nothing is stored.
 
 ## Commands
 

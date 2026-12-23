@@ -54,6 +54,6 @@ describe('the home page', () => {
     expect(within(notes).getAllByRole('listitem')).toHaveLength(6);
     expect(within(notes).getByText('It shows what changed, not why.')).toBeInTheDocument();
     expect(within(notes).getByRole('link', { name: 'OpenStreetMap' })).toHaveAttribute('href', 'https://www.openstreetmap.org');
-    expect(notes).toHaveTextContent('Addresses are looked up with the U.S. Census Bureau’s geocoder and are not kept.');
+    expect(notes).toHaveTextContent('This site doesn’t save the address you type. It sends it to the U.S. Census Bureau’s geocoder to find the location.');
   });
 });

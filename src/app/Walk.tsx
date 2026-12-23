@@ -309,9 +309,9 @@ export default function Walk({ origin, places, file, fips, permits, against }: P
         {bill ? <p className="fine">{dollars(bill.then)} a month then, {dollars(bill.now)} in {bill.toYear}, at {whole(kwh!)} kilowatt-hours. This is the whole rise, from every cause, not only data centers. Prices are your county’s average, before inflation is taken out.</p> : null}
         {mw ? (
           <>
-            <h4>Data center power in {stateName}</h4>
+            <h4>Data center capacity in {stateName}</h4>
             <Bars rows={[{ label: '2024', value: mw[0], text: `${whole(mw[0])} MW` }, { label: '2030, middle scenario', value: mw[1], text: `${whole(mw[1])} MW`, strong: true }]} />
-            <p className="fine">Estimates, crypto mining included. Source: <a href={EPRI_CAPACITY.url}>{EPRI_CAPACITY.name}</a>.</p>
+            <p className="fine">EPRI’s estimates of the most the computers could draw, not what they use. Crypto mining included. Source: <a href={EPRI_CAPACITY.url}>{EPRI_CAPACITY.name}</a>.</p>
           </>
         ) : null}
         <Evidence topic="power" extra={facts?.pjm ? [{ ...PJM_COST, text: `${PJM_COST.text} All or part of ${stateName} is on that grid.` }] : []} />
