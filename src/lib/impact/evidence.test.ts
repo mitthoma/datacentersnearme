@@ -27,8 +27,11 @@ describe('the published findings', () => {
   });
 
   test('home price bands run outwards, and the sound scale runs upwards', () => {
-    expect(HOME_BANDS.map((b) => b.within)).toEqual([1, 3]);
-    for (const b of HOME_BANDS) expect(b.low).toBeLessThanOrEqual(b.high);
+    expect(HOME_BANDS.map((b) => b.within)).toEqual([1, 2, 3]);
+    for (const b of HOME_BANDS) {
+      expect(b.worst).toBeLessThan(b.change);
+      expect(b.change).toBeLessThan(b.best);
+    }
     const lows = SOUND_LEVELS.map((l) => l.low);
     expect([...lows].sort((a, b) => a - b)).toEqual(lows);
   });

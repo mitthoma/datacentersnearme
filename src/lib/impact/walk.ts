@@ -5,7 +5,7 @@
 import { change, isFigure, peersFor, type MeasuresFile, type Series } from '../compare.ts';
 import { miles, type Place } from '../near.ts';
 import type { Site } from '../sites.ts';
-import { HOME_BANDS, LARGE_SQFT, NOISE_REACH_MILES, type Topic } from './evidence.ts';
+import { HOME_ALONE_MILES, HOME_BANDS, LARGE_SQFT, NOISE_REACH_MILES, type Topic } from './evidence.ts';
 
 const SQFT_PER_M2 = 10.7639;
 /** The rings the walkthrough counts in, in miles. The first two are where the home price and noise studies found something. */
@@ -21,6 +21,8 @@ export interface Near {
   nearest: (Site & { miles: number }) | null;
   /** The nearest running building with a footprint the home price study would have counted as large. */
   nearestLarge: (Site & { miles: number }) | null;
+  /** Running buildings that large within the distance the study kept clear of a second one. */
+  largeAround: number;
   /** Everything inside the widest ring, nearest first, for drawing. */
   dots: Array<Site & { miles: number; bearing: number }>;
 }
@@ -38,11 +40,13 @@ export function nearTo(places: readonly Site[], origin: Place): Near {
   const all = places.map((p) => ({ ...p, miles: miles(origin, p) })).sort((a, b) => a.miles - b.miles);
   const running = all.filter((p) => p.kind !== 2);
   const widest = RINGS[RINGS.length - 1];
+  const large = running.filter((p) => p.kind === 0 && p.areaM2 * SQFT_PER_M2 >= LARGE_SQFT);
   return {
     rings: RINGS.map((within) => ({ within, count: running.filter((p) => p.miles <= within).length })),
     building: all.filter((p) => p.kind === 2 && p.miles <= widest).length,
     nearest: running[0] ?? null,
-    nearestLarge: running.find((p) => p.kind === 0 && p.areaM2 * SQFT_PER_M2 >= LARGE_SQFT) ?? null,
+    nearestLarge: large[0] ?? null,
+    largeAround: large.filter((p) => p.miles <= HOME_ALONE_MILES).length,
     dots: all.filter((p) => p.miles <= widest).map((p) => ({ ...p, bearing: bearing(origin, p) })),
   };
 }
@@ -95,8 +99,8 @@ export function billFor(file: MeasuresFile, fips: string, kwh: number): Bill | n
   };
 }
 
-/** What the home price study found at this distance from a large data center, in percent. Null past the last band, where it found nothing it could tell from zero. */
-export function homeBand(distance: number | null): { within: number; low: number; high: number } | null {
+/** What the home price study found at this distance from a large data center. Null past the last band, where it found nothing it could tell from zero. */
+export function homeBand(distance: number | null): (typeof HOME_BANDS)[number] | null {
   return distance === null ? null : (HOME_BANDS.find((b) => distance <= b.within) ?? null);
 }
 

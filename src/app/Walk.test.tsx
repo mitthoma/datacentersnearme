@@ -91,7 +91,7 @@ describe('what is filled in from the address', () => {
   test('a home value typed in changes the answer, and clearing it goes back to the county’s', async () => {
     const { user, open } = show();
     await open('Home value');
-    expect(answer()).toBe('Homes this close to a large data center sold for 7.2% less in the biggest study so far.');
+    expect(answer()).toBe('Homes this close to a new large data center sold for about 7.2% less, in a 2026 study of 346 of them.');
     expect(document.querySelector('.tally b')).toHaveTextContent('−$17,000');
     const box = screen.getByLabelText(/Home value, dollars/);
     await user.clear(box);
@@ -136,17 +136,23 @@ describe('what it says when there is little to go on', () => {
   test('far from a large one, no figure is put on the home', async () => {
     const { open } = show({ places: [north(2, { areaM2: 500 }), north(9)] });
     await open('Home value');
-    expect(answer()).toBe('The nearest large one on the map is 9.0 miles away. Past 3 miles, the biggest study found no effect it could be sure of.');
+    expect(answer()).toBe('The nearest large one on the map is 9.0 miles away. Past 3 miles, a 2026 study found no effect it could be sure of.');
     expect(document.querySelector('.tally')).toBeNull();
     await open('Noise');
     expect(answer()).toBe('You are 2.0 miles from one. Data center noise has been picked up as far as 3 miles out.');
   });
 
-  test('between one and three miles the study’s range is given, as a range', async () => {
-    const { open } = show({ places: [north(2)] });
+  test('a home value figure carries the study’s margin of error, and says so when that includes no loss', async () => {
+    const { open, rerender } = show({ places: [north(1.9)] });
     await open('Home value');
-    expect(answer()).toContain('1.1% to 2.7% less');
-    expect(document.querySelector('.tally b')).toHaveTextContent('−$2,600 to −$6,400');
+    expect(answer()).toMatch(/about 1\.9% less.* can’t rule out no effect at all\.$/);
+    expect(document.querySelector('.tally b')).toHaveTextContent('−$4,500');
+    expect(document.querySelector('.tally')).toHaveTextContent('margin of error runs from no loss at all to −$10,100');
+    expect(document.body).not.toHaveTextContent('later ones take off less');
+    rerender(<Walk origin={ORIGIN} places={[north(2.5), north(6)]} file={makeFile()} fips="47037" permits={null} against={[]} />);
+    expect(answer()).toMatch(/about 2\.7% less, in a 2026 study of 346 of them\.$/);
+    expect(document.querySelector('.tally')).toHaveTextContent('from −$1,400 to −$11,100');
+    expect(screen.getByText(/It applies an average from/)).toHaveTextContent('The map has 2 within 7 miles here, and the study found that later ones take off less.');
   });
 
   test('while figures load, and where there are none, the step says so', async () => {
@@ -189,5 +195,15 @@ describe('what it says when there is little to go on', () => {
     expect(answer()).toBe('Your state gives data centers a sales tax break and does not publish what it costs.');
     at('30001');
     expect(answer()).toBe('The source used here has no cost for a data center tax break in your state.');
+    at('37001');
+    expect(answer()).toBe('Your state gave up $45 million to $57 million in taxes on data centers in 2026.');
+    at('18001');
+    expect(answer()).toBe('Your state gave up $655.6 million in taxes on data centers from 2019 to 2025.');
+    at('41001');
+    expect(answer()).toBe('Your state gave up more than $230 million in property taxes on four companies’ data centers in 2025.');
+    at('45001');
+    expect(answer()).toBe('Your state gave up $830,000 in taxes on data centers in 2025.');
+    at('13001');
+    expect(screen.getByRole('link', { name: 'report for Georgia’s auditors' })).toBeInTheDocument();
   });
 });
